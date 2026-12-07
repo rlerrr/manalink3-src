@@ -1,3 +1,5 @@
+# This is very, very out of date and completely unsupported.
+
 CXX = cl #can be clang++
 LINK = link
 ASM = yasm

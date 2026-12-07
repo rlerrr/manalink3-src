@@ -1,32 +1,27 @@
-CC = gcc
-CFLAGS = -ggdb2 -O2 -m32 -fno-omit-frame-pointer -march=i586		\
-	-mpreferred-stack-boundary=2 -Wall -Wextra -Wpointer-arith	\
-	-Wbad-function-cast -Wcast-qual -Wcast-align -Wwrite-strings	\
-	-Wshadow -W -Wstrict-prototypes -Wnested-externs -Winline	\
-	-Werror -I.. -I.
-LDFLAGS =
-COMPILE = $(CC) $(CFLAGS) -c
-RM = rm -f
+# -*- makefile-gmake -*-
 
-HFILES := $(wildcard *.h)
-TGTS = $(patsubst %.c,%.exe,$(wildcard *.c))
-INSTALLDIR = ../..
+# Must precede Makefile-common
+INSTALLDIR ?= .
 
-all: testwhichgcc $(TGTS)
+include ../Makefile-common
 
-# A trap to keep me from accidentally compiling with cygwin gcc.
-testwhichgcc:
-	if [ "$$(which gcc)" != "/d/mingw/bin/gcc" ]; then echo "which gcc is $$(which gcc) instead of /d/mingw/bin/gcc"; false; else true; fi
+# Input files and flags
+LFLAGS += -mconsole
+LINK = $(CC)
+NO_DBG = 1
 
-install: testwhichgcc $(patsubst %,$(INSTALLDIR)/%,$(TGTS))
+# Output files.  Unusually, we compile each .c file into its own .exe.
+MULTIOUTPUT = $(patsubst %.c,%.exe,$(wildcard *.c))
 
-.PHONY: testwhichgcc clean
+ifndef OUTPUT
+all: $(MULTIOUTPUT)
 
-%.exe: %.c patch.h
-	$(CC) $(CFLAGS) -static -static-libgcc -mwindows -s -o $@ $< $(LDFLAGS)
+$(MULTIOUTPUT): $(patsubst %.exe,%.c,$@) $(HFILES)
+	OUTPUT=$@ ONE_FILE_ONLY=1 CFILES=$(patsubst %.exe,%.c,$@) $(MAKE) $@
 
-$(INSTALLDIR)/%: %
-	/bin/cp $< $@
+clean::
+	-$(RM) $(MULTIOUTPUT)
 
-clean:
-	$(RM) $(TGTS)
+endif
+
+include ../Makefile-targets

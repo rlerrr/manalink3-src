@@ -6,6 +6,7 @@
 
 use strict;
 use warnings;
+use lib '.';
 use Manalink::Patch;
 
 foreach my $addr (0x42e953,	# in charge_mana() - now in C

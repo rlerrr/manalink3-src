@@ -4,6 +4,7 @@
 
 #include <ctype.h>
 #include <strings.h>
+#include <unistd.h>
 
 #include "drawcardlib.h"
 
@@ -692,7 +693,13 @@ read_cfg_file(Config* config)
 {
   sprintf(current_configfile_name, "%s\\DuelArt\\%s", base_dir, config->configfile_name);
 
-  const char* section = "SmallCard";
+  const char* section = "ManaSymbols";
+
+  get_cfg_int(config, &config->hybrid_size, section, "HybridSize", 120);
+
+
+  section = "SmallCard";
+
   get_cfg_rect(config, &config->smallcard_art, section, "Art", 79, 161, 860, 786);
 
   get_cfg_int(config, &config->smallcard_art_first, section, "ArtFirst", 0);
@@ -884,6 +891,7 @@ read_cfg_file(Config* config)
   get_cfg_int(config, &config->frames_force_colorless, section, "ForceColorless", 0);
   get_cfg_int(config, &config->frames_facedown_creature, section, "FaceDownCreature", -1);
   get_cfg_int(config, &config->frames_artifact_land, section, "ArtifactLand", 0);
+  get_cfg_int(config, &config->frames_allow_full_art, section, "AllowFullArt", 0);
 
   create_alpha_xforms(config);
 
@@ -959,12 +967,10 @@ static void
 read_watermark_section(int first_time)
 {
   watermarks_num_rows = get_cfg_int_raw(WATERMARKSTXT, "NumRows", 4);
-  watermarks_num_rows = MAX(watermarks_num_rows, 1);
-  watermarks_num_rows = MIN(watermarks_num_rows, 255);
+  watermarks_num_rows = CLAMP(watermarks_num_rows, 1, MAX_WATERMARKS);
 
   watermarks_num_columns = get_cfg_int_raw(WATERMARKSTXT, "NumColumns", 5);
-  watermarks_num_columns = MAX(watermarks_num_columns, 1);
-  watermarks_num_columns = MIN(watermarks_num_columns, 255);
+  watermarks_num_columns = CLAMP(watermarks_num_columns, 1, MAX_WATERMARKS);
 
   int opacit = get_cfg_int_raw(WATERMARKSTXT, "SaturationOpacity", 500);
   watermark_saturation_opacity = opacit / 100.0;
@@ -980,7 +986,7 @@ read_watermark_section(int first_time)
 	}
 
   int i;
-  for (i = 0; i < 255; ++i)
+  for (i = 0; i < MAX_WATERMARKS; ++i)
 	{
 	  if (!first_time)
 		{
@@ -1025,7 +1031,7 @@ read_watermark_section(int first_time)
   int idx = 0;
   char key[16];
   char expansions[1000];
-  for (i = 1; i < 255; ++i)
+  for (i = 1; i < MAX_WATERMARKS; ++i)
 	{
 	  sprintf(key, "Row%d", i);
 	  int row = get_cfg_int_raw(WATERMARKSTXT, key, -1);
@@ -1087,7 +1093,7 @@ read_watermark_section(int first_time)
 			}
 		  else
 			{
-			  watermarks[idx].expansions = calloc(raw_expansions, 1);	// note that raw_expansions is 8 greater than the maximum permissible EXPANSION_t
+			  watermarks[idx].expansions = calloc(raw_expansions, 1);	// note that raw_expansions is 8 greater than the maximum permissible expansion_t
 			  p = expansions;
 			  while (isascii(*p) && isdigit(*p))
 				{
@@ -1231,6 +1237,18 @@ read_cfg(void)
   configs[CFG_MAGIC2015_PLANESWALKER_DFC_BACK].cardbk_base = CARDBK_MAGIC2015_PLANESWALKER_DFC_BACK_MIN;
   configs[CFG_MAGIC2015_PLANESWALKER_DFC_BACK].frame_base = FRAME_MAGIC2015_PLANESWALKER_DFC_BACK_MIN;
 
+  configs[CFG_FULL_ART].option_name = "FullArt";
+  configs[CFG_FULL_ART].cardbk_base = CARDBK_FULL_ART_MIN;
+  configs[CFG_FULL_ART].frame_base = FRAME_FULL_ART_MIN;
+
+  configs[CFG_FULL_ART_BAR].option_name = "FullArtBar";
+  configs[CFG_FULL_ART_BAR].cardbk_base = CARDBK_FULL_ART_BAR_MIN;
+  configs[CFG_FULL_ART_BAR].frame_base = FRAME_FULL_ART_BAR_MIN;
+
+  configs[CFG_IXALANDS].option_name = "Ixalands";
+  configs[CFG_IXALANDS].cardbk_base = CARDBK_IXALANDS_MIN;
+  configs[CFG_IXALANDS].frame_base = FRAME_IXALANDS_MIN;
+
   int i;
   static int first_time = 1;
   if (first_time)
@@ -1256,6 +1274,7 @@ read_cfg(void)
 
 		  case CFG_MAGIC2015_DFC_BACK:
 		  case CFG_MAGIC2015_HOLO_DFC_BACK:
+		  case CFG_IXALANDS:
 			default_dat = "ModernDFCback";
 			break;
 
@@ -1366,11 +1385,35 @@ read_cfg(void)
   return rval;
 }
 
+/* sets *out to be a value in configs[cfgnum].  The only currently-valid values of query_code are 1
+ * (fullcard_expansion_visible) and 2 (fullcard_expansion_no_early_core_sets); both expect out to be a pointer to
+ * int. */
+void
+get_config_data(int cfgnum, int query_code, void* out)
+{
+  if (cfgnum == -1)
+	cfgnum = CFG_BASE;
+
+  if (cfgnum < 0 || cfgnum > MAX_CFG)
+	{
+	  *((int*)out) = 0;
+	  return;
+	}
+
+  const Config* conf = &configs[cfgnum];
+  switch (query_code)
+	{
+	  case 1:	*((int*)out) = conf->fullcard_expansion_visible;			return;
+	  case 2:	*((int*)out) = conf->fullcard_expansion_no_early_core_sets;	return;
+	  default:	*((int*)out) = 0;											return;
+	}
+}
+
 static void
 read_watermarks_csv(void)
 {
   // Lookup table for a partial radix sort on watermark names
-  uint8_t lookup[26][256] = {{0}};
+  uint8_t lookup[26][MAX_WATERMARKS + 1] = {{0}};
 
   // Populate it
   {
@@ -1380,7 +1423,7 @@ read_watermarks_csv(void)
 	  {
 		assert(isascii(watermarks[i].name[0]) && islower(watermarks[i].name[0]));
 		int radix = watermarks[i].name[0] - 'a';
-		assert(lookup_idx[radix] < 255);
+		assert(lookup_idx[radix] < MAX_WATERMARKS);
 		lookup[radix][lookup_idx[radix]] = i+1;
 		++lookup_idx[radix];
 	  }
@@ -1440,48 +1483,95 @@ read_watermarks_csv(void)
 			}
 
 		  if (radix == 'x')
-			{
-			  if (!strcmp(wmark, "xday"))
-				{
-				  r->dfc_symbol = DFC_SYMBOL_DAY;
-				  continue;
-				}
-			  if (!strcmp(wmark, "xnight"))
-				{
-				  r->dfc_symbol = DFC_SYMBOL_NIGHT;
-				  continue;
-				}
-			  if (!strcmp(wmark, "xspark"))
-				{
-				  r->dfc_symbol = DFC_SYMBOL_SPARK;
-				  continue;
-				}
-			  if (!strcmp(wmark, "xignite"))
-				{
-				  r->dfc_symbol = DFC_SYMBOL_IGNITE;
-				  continue;
-				}
-			  if (!strcmp(wmark, "xmoon"))
-				{
-				  r->dfc_symbol = DFC_SYMBOL_MOON;
-				  continue;
-				}
-			  if (!strcmp(wmark, "xemrakul"))
-				{
-				  r->dfc_symbol = DFC_SYMBOL_EMRAKUL;
-				  continue;
-				}
-			  if (!strcmp(wmark, "xcompass"))
-				{
-				  r->dfc_symbol = DFC_SYMBOL_COMPASS;
-				  continue;
-				}
-			  if (!strcmp(wmark, "xland"))
-				{
-				  r->dfc_symbol = DFC_SYMBOL_LAND;
-				  continue;
-				}
-			}
+			switch (tolower(wmark[1]))
+			  {
+				case 'c':
+				  if (!strcmp(wmark, "xcompass"))
+					{
+					  r->dfc_symbol = DFC_SYMBOL_COMPASS;
+					  continue;
+					}
+				  break;
+
+				case 'd':
+				  if (!strcmp(wmark, "xday"))
+					{
+					  r->dfc_symbol = DFC_SYMBOL_DAY;
+					  continue;
+					}
+				  break;
+
+				case 'e':
+				  if (!strcmp(wmark, "xemrakul"))
+					{
+					  r->dfc_symbol = DFC_SYMBOL_EMRAKUL;
+					  continue;
+					}
+				  break;
+
+				case 'f':
+				  if (!strcmp(wmark, "xfanclose"))
+					{
+					  r->dfc_symbol = DFC_SYMBOL_FAN_CLOSE;
+					  continue;
+					}
+				  if (!strcmp(wmark, "xfanopen"))
+					{
+					  r->dfc_symbol = DFC_SYMBOL_FAN_OPEN;
+					  continue;
+					}
+				  break;
+
+				case 'i':
+				  if (!strcmp(wmark, "xignite"))
+					{
+					  r->dfc_symbol = DFC_SYMBOL_IGNITE;
+					  continue;
+					}
+				  break;
+
+				case 'n':
+				  if (!strcmp(wmark, "xnight"))
+					{
+					  r->dfc_symbol = DFC_SYMBOL_NIGHT;
+					  continue;
+					}
+				  break;
+
+				case 's':
+				  if (!strcmp(wmark, "xspark"))
+					{
+					  r->dfc_symbol = DFC_SYMBOL_SPARK;
+					  continue;
+					}
+				  break;
+
+				case 'l':
+				  if (!strcmp(wmark, "xland"))
+					{
+					  r->dfc_symbol = DFC_SYMBOL_LAND;
+					  continue;
+					}
+				  break;
+
+				case 'm':
+				  if (!strcmp(wmark, "xmoon"))
+					{
+					  r->dfc_symbol = DFC_SYMBOL_MOON;
+					  continue;
+					}
+				  if (!strcmp(wmark, "xmodalfront"))
+					{
+					  r->dfc_symbol = DFC_SYMBOL_MODAL_FRONT;
+					  continue;
+					}
+				  if (!strcmp(wmark, "xmodalback"))
+					{
+					  r->dfc_symbol = DFC_SYMBOL_MODAL_BACK;
+					  continue;
+					}
+				  break;
+			  }
 
 		  radix -= 'a';
 		  for (idx = 0; lookup[radix][idx]; ++idx)

@@ -1,48 +1,217 @@
-# -*- makefile -*-
+# -*- makefile-gmake -*-
 
-# Tools and external libraries
-CC ?= gcc
-CXX ?= g++
-ASM = yasm
-RM = rm -f
-MV = mv -f
-CP = cp
-OBJCOPY = objcopy
-DLLTOOL = dlltool
+###########################
+# Top-level configuration #
+###########################
+# Typically, these options are set either in specific subprojects' makefiles or
+# the environment, but not by both.  $(OBJDIR) and $(INSTALLDIR) are the
+# exceptions, and can be done by either; if one of those is overridden in a
+# subproject, it must be done before including Makefile-common.
+
+# Define $(NO_BOOST) to remove the dependency on the Boost C++ libraries.  These
+# are quite painful to build, and might introduce some runtime dependencies
+# (it's unclear exactly *what* kept forcing libgcc_s_dw2-1.dll in).  Defining
+# this, however, requires a fairly complete C++11 implementation.
+
+# Define $(OBJDIR) to a (typically sub-)directory name ending in a slash to put
+# intermediate object files there instead of in the current directory.
+OBJDIR ?=
+
+# Installation directory.
+INSTALLDIR ?= $(BASEDIR)/..
+
+# Define $(INSTALLDIR2) in the environment to cause make install to install to
+# a second directory as well.
+
+# Define $(NO_DIAGNOSTICS_SHOW_CARET) in the environment to pass
+# -fno-diagnostics-show-caret in $(CFLAGS) and $(CXXFLAGS).  Why gcc doesn't
+# honor such a setting in the environment itself is peculiar.
+
+# Define $(ONE_FILE_ONLY) and $(CFILES)=whatever.c to compile only that file.
+# (The idea is to allow a given subproject to build multiple targets, each
+# including only a single .c or .cpp file.)  All .asm and .rc files will still
+# be included too.
+
+# Define $(NO_STRIP) to suppress stripping $(OUTPUT) of its debugging data.
+
+# Define $(NO_DBG) to suppress preserving debugging data in a separate file.
+# Irrelevant if $(NO_STRIP) is set; else, done automatically when $(OUTPUT)
+# isn't suffixed either .exe or .dll.
+
+# Define $(NO_DEFAULT_OBJ_RULE) to suppress the definition of $(OBJDIR)%.obj in
+# Makefile-targets, presumeably because the subproject defines its own.  Though
+# why make doesn't override the old definition with the new one like it used to
+# is unclear.
+
+############
+# Projects #
+############
+# 'make world' runs 'make all' in each of these subdirs.
+# 'make clean-world' runs 'make clean' in each.
+# 'make install-world' runs 'make install' in each.
+#
+# Note that 'cards' and 'functions' aren't subprojects, but part of the main
+# (Manalink) project in .
+#
+# manalinkex isn't built or installed automatically, since its build artifact
+# is committed in version control.
+#
+# We also don't build srcmok; it's obsolete, and requires an assembler that
+# isn't available anyway.
+PROJECTS = . cardartlib csv2dat deck drawcardlib find-missing-art	\
+	patches shandalar
+
+#########
+# Tools #
+#########
+# If BINPREFIX is defined (in the environment), it gets prepended to the default
+# compiler and bintools names.  Especially handy for crosscompilation.
+BINPREFIX ?=
+
+# Compiler.  $(CC) and $(CXX) honor their environment settings, but default to
+# $(BINPREFIX)gcc and $(BINPREFIX)g++ respectively.  We can't use the usual ?=
+# syntax since make defaults them to cc and g++.
+ifeq "$(origin CC)" "default"
+CC = $(BINPREFIX)gcc
+endif
+ifeq "$(origin CXX)" "default"
+CXX = $(BINPREFIX)g++
+endif
+
+# Gcc version macros.
+GCC_GE_9 := $(shell expr `$(CC) -dumpversion | cut -f1 -d.` \>= 9)
+GCC_GE_10 := $(shell expr `$(CC) -dumpversion | cut -f1 -d.` \>= 10)
+
+# Assembler.
+ASM ?= yasm
+
+# Bintools.
+OBJCOPY ?= $(BINPREFIX)objcopy
+DLLTOOL ?= $(BINPREFIX)dlltool
+WINDRES ?= $(BINPREFIX)windres
+
+# Boost runtime-library suffix.
+ifndef NO_BOOST
 BOOST_SUFFIX ?= mgw46-s-1_45
-OPTIMIZE ?= -O2
-# Set WERROR=-Werror to make warnings fatal again.
-WERROR ?=
+endif
 
-# Flags
-COMMONFLAGS = $(OPTIMIZE) -ggdb2 -march=i586 -mpreferred-stack-boundary=2	\
+# Linker.  Typically we want to use g++ to link, but for pure C subprojects we
+# set it to $(CC) instead.
+LINK = $(CXX)
+
+# Delete, rename, copy.  $(RM), like $(CC) and $(CXX), gets automatically
+# defaulted by make; unlike $(CC) and $(CXX), its default is what we wanted.
+#RM ?= rm -f
+MV ?= mv -f
+CP ?= cp
+
+# Compresser.
+ZIP ?= zip -9
+
+# Check existence.  Should return true if the first argument exists, else false.
+EXISTS ?= stat -t
+
+# Find.
+FIND ?= find
+
+# Make each of the second and subsequent arguments have the same timestamp as
+# the first.
+REDATE ?= touch -r
+
+# Flag the given files write-protected.
+WRITEPROTECT ?= chmod 0444
+
+#########
+# Flags #
+#########
+# Optimization level.  This is the only var directly overrideable in the
+# environment; the rest are targeted at subprojects.
+OPTIMIZE ?= -O2
+
+# Flags common to both $(CC) and $(CXX)
+COMMONFLAGS = $(OPTIMIZE) -m32 -march=i586 -mpreferred-stack-boundary=2	\
 	-fno-omit-frame-pointer -fno-tree-vrp -Wall -Wextra		\
 	-Wpointer-arith -Wcast-qual -Wcast-align -Wwrite-strings	\
-	-Wshadow -W -Winline -Wno-unused-parameter $(WERROR) -I.. -I.
-CFLAGS = $(COMMONFLAGS) -Wbad-function-cast -Wstrict-prototypes -Wnested-externs
-CXXFLAGS = $(COMMONFLAGS) -std=gnu++0x
-AFLAGS = -a x86 -m x86 -p nasm -r nasm -f win32 -I.. -I.
-LFLAGS = -shared -static -static-libgcc -static-libstdc++
+	-Wshadow -W -Winline -Wno-unused-parameter -Werror -I.. -I.	\
+	-ggdb2
+ifdef NO_BOOST
+COMMONFLAGS += -DNO_BOOST=1
+endif
+ifdef NO_DIAGNOSTICS_SHOW_CARET
+COMMONFLAGS += -fno-diagnostics-show-caret
+endif
+ifeq "$(GCC_GE_9)" "1"
+COMMONFLAGS += -Wno-address-of-packed-member
+endif
 
-# Input files
-BASEDIR = .
+# $(CC)-only flags.
+CFLAGS = $(COMMONFLAGS) -std=gnu99 -Wbad-function-cast -Wstrict-prototypes -Wnested-externs
+
+# $(CXX)-only flags.
+CXXFLAGS = $(COMMONFLAGS) -std=gnu++0x
+
+# $(ASM) flags.
+AFLAGS = -a x86 -m x86 -p nasm -r nasm -f win32 -I.. -I.
+
+# Link flags.  -static-libstdc++ is harmless on pure C builds.
+LFLAGS = -static -static-libgcc -static-libstdc++
+
+# Dll link flags.
+LDLLFLAGS = -shared $(LFLAGS)
+
+###############
+# Input files #
+###############
+# The location of manalink.h, relative to the build dir.  It defaults for
+# compilation in one-level-deep subdirs, which is currently right for everything
+# except Manalink itself.
+BASEDIR = ..
+
+# Subdirectories containing source files for the current project - typically,
+# only the project's own subdirectory.
 SUBDIRS = .
-CFILES = $(wildcard $(patsubst %,%/*.c,$(SUBDIRS)))
-CXXFILES = $(wildcard $(patsubst %,%/*.cpp,$(SUBDIRS)))
-AFILES = $(wildcard $(patsubst %,%/*.asm,$(SUBDIRS)))
-HFILES = $(wildcard $(patsubst %,%/*.h,$(SUBDIRS)))
+
+# All files of a given extension in each of $(SUBDIRS).
+ifndef ONE_FILE_ONLY
+# *.c files are built into *.o by $(CC)
+CFILES = $(patsubst ./%,%,$(wildcard $(patsubst %,%/*.c,$(SUBDIRS))))
+# *.cpp files are built into *.obj by $(CXX)
+CXXFILES = $(patsubst ./%,%,$(wildcard $(patsubst %,%/*.cpp,$(SUBDIRS))))
+endif
+# *.asm files are built into *.ao by $(ASM)
+AFILES = $(patsubst ./%,%,$(wildcard $(patsubst %,%/*.asm,$(SUBDIRS))))
+# *.rc files are built into *.resobj by $(WINDRES)
+RCFILES = $(patsubst ./%,%,$(wildcard $(patsubst %,%/*.rc,$(SUBDIRS))))
+# *.h files become depedencies of all of the above except *.asm.
+HFILES = $(patsubst ./%,%,$(wildcard $(patsubst %,%/*.h,. $(SUBDIRS))))
+
+# External libraries
 LIBS =
+# ... and their link-time flags.
 LIBFLAGS = $(patsubst %,-l%,$(LIBS))
+
+# Internal libraries; these are built from *.def into lib*.a by $(DLLTOOL).
 LOCAL_LIBS =
+# ... and their link-time flags.
 LOCAL_LIBFLAGS = $(patsubst %,-l%,$(LOCAL_LIBS))
 
-# Intermediary files
-OBJDIR ?=
+######################
+# Intermediary files #
+######################
+# *.c files are built into *.o by $(CC)
 COBJFILES = $(addprefix $(OBJDIR),$(patsubst %.c,%.o,$(CFILES)))
+# *.cpp files are built into *.obj by $(CXX)
 CXXOBJFILES = $(addprefix $(OBJDIR),$(patsubst %.cpp,%.obj,$(CXXFILES)))
+# *.asm files are built into *.ao by $(ASM)
 AOBJFILES = $(addprefix $(OBJDIR),$(patsubst %.asm,%.ao,$(AFILES)))
-ALLOBJFILES = $(COBJFILES) $(CXXOBJFILES) $(AOBJFILES)
+# *.rc files are built into *.resobj by $(WINDRES)
+RESOBJFILES = $(addprefix $(OBJDIR),$(patsubst %.rc,%.resobj,$(RCFILES)))
+# Aggregation of all of the above
+ALLOBJFILES = $(COBJFILES) $(CXXOBJFILES) $(AOBJFILES) $(RESOBJFILES)
+# Aggregation of all of the above, in wildcard form for make clean.  (no need to strip leading ./ though)
 WILDOBJFILES = $(patsubst %,$(OBJDIR)%/*.o,$(SUBDIRS))	\
 	$(patsubst %,$(OBJDIR)%/*.obj,$(SUBDIRS))	\
-	$(patsubst %,$(OBJDIR)%/*.ao,$(SUBDIRS))
+	$(patsubst %,$(OBJDIR)%/*.ao,$(SUBDIRS))	\
+	$(patsubst %,$(OBJDIR)%/*.resobj,$(SUBDIRS))
+# *.def files are built into lib*.a by $(DLLTOOL)
 LOCAL_LIBFILES = $(patsubst %,lib%.a,$(LOCAL_LIBS))

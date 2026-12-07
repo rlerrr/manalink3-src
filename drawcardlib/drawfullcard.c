@@ -6,12 +6,18 @@
 
 #include "drawcardlib.h"
 
-Watermark watermarks[256];	// Up to 255 may be defined, plus one as a sentinel
+Watermark watermarks[MAX_WATERMARKS + 1];	// Including one as a sentinel
 
 void
-blt_expansion_symbol(HDC hdc, const RECT* dest_rect, EXPANSION_t expansion, rarity_t rarity, int smallcard)
+blt_expansion_symbol(HDC hdc, const RECT* dest_rect, expansion_t expansion, rarity_t rarity, int rarity_override_mode)
 {
-#define EXPANSIONS_WIDE	7	// Number of expansions wide (times four rarities)
+  /* rarity_override_mode:
+   * If 0, then use fullcard settings for visibility and rarity (i.e. the config overrides so pre-Exodus sets always
+   *   show the Common symbol, pre-6th-edition core sets show no symbol, or all cards are forced to a specific rarity)
+   * If 1, use smallcard settings.
+   * If -1, then ignore both; always visible, and always the stated rarity. */
+
+#define EXPANSIONS_WIDE	8	// Number of expansions wide (times four rarities)
 #define EXPANSIONS_TALL	25	// Number of expansions tall
 
   if (!hdc || !dest_rect || !pics[EXPANSION_SYMBOLS])
@@ -44,12 +50,14 @@ blt_expansion_symbol(HDC hdc, const RECT* dest_rect, EXPANSION_t expansion, rari
 	}
 
   int no_early_core_sets, no_early_rarity, force_rarity;
-  if (smallcard)
+  if (rarity_override_mode > 0)
 	{
 	  no_early_core_sets = cfg->smallcard_expansion_no_early_core_sets;
 	  no_early_rarity = cfg->smallcard_expansion_no_early_rarity;
 	  force_rarity = cfg->smallcard_expansion_force_rarity;
 	}
+  else if (rarity_override_mode < 0)
+	no_early_core_sets = no_early_rarity = force_rarity = 0;
   else
 	{
 	  no_early_core_sets = cfg->fullcard_expansion_no_early_core_sets;
@@ -96,9 +104,9 @@ blt_expansion_symbol(HDC hdc, const RECT* dest_rect, EXPANSION_t expansion, rari
   int dest_wid = (dest_rect->right >= dest_rect->left) ? dest_rect->right - dest_rect->left : sym_wid;
   int dest_hgt = (dest_rect->bottom >= dest_rect->top) ? dest_rect->bottom - dest_rect->top : sym_hgt;
 
-  /* Gdi+ prefilters an image before scaling it, so even with a fully-transparent borders around each subimage, it'll still sometimes pick up edges from
-   * adjacent subimages.  So what I do is first crop the image to a secondary bitmap (which does not interpolate), then blt with interpolation from *that*
-   * to the final image. */
+  /* Gdi+ prefilters an image before scaling it, so even with a fully-transparent borders around each subimage, it'll
+   * still sometimes pick up edges from adjacent subimages.  So what I do is first crop the image to a secondary
+   * bitmap (which does not interpolate), then blt with interpolation from *that* to the final image. */
 
   GpBitmap* cropped = NULL;
   GdipCloneBitmapAreaI(src_x * sym_wid, src_y * sym_hgt, sym_wid, sym_hgt, PixelFormat32bppARGB, gpics[EXPANSION_SYMBOLS], &cropped);
@@ -177,7 +185,7 @@ blt_powertoughness_box(HDC hdc, const RECT* dest_rect, PicHandleNames frame, GpI
 	PTX_DUAL_LAND
   } PowerToughnessX __attribute__((unused));
 
-  int src_x = PTX_NORMAL, src_y, light = 0;
+  int src_x = PTX_NORMAL, src_y = PTY_COLORLESS, light = 0;
 
   // Normalize to modern frame set
   frame = BASE_FRAME(frame);
@@ -647,41 +655,13 @@ has_graveyard_ability(const card_ptr_t* cp)
 }
 
 static int
-manacost_width(HDC hdc, const RECT* dest_rect, const card_ptr_t* cp)
-{
-  char cost_text[104];
-
-  if (!hdc || !dest_rect || !cp)
-	return 0;
-
-  int len;
-  if (cp->mana_cost_text)
-	{
-	  len = 0;
-	  const char* q = cp->mana_cost_text;
-	  while (*q)
-		if (*q++ == '|')
-		  ++len;
-	}
-  else
-	{
-	  // old style calculated from card_ptr_t values
-	  cost_values_to_cost_text(cp, cost_text);
-	  len = strlen(cost_text) >> 1;
-	}
-
-  len *= (dest_rect->bottom - dest_rect->top);
-  return len;
-}
-
-static void
 draw_manacost(HDC hdc, RECT* dest_rect, const card_ptr_t* cp)
 {
   char buf[104];
   const char* p;
 
   if (!hdc || !dest_rect || !cp)
-	return;
+	return 0;
 
   int len;
   if (cp->mana_cost_text)
@@ -713,28 +693,35 @@ draw_manacost(HDC hdc, RECT* dest_rect, const card_ptr_t* cp)
 			++p;
 		  else
 			{
-			  draw_mana_symbol(hdc, tag, cfg->fullcard_curve_mana[pos].x - rad, cfg->fullcard_curve_mana[pos].y - rad, diam, diam);
+			  draw_mana_symbol(hdc, tag, cfg->fullcard_curve_mana[pos].x - rad, cfg->fullcard_curve_mana[pos].y - rad,
+							   diam, diam, 0, NULL);
 			  ++pos;
 			}
 		}
+
+	  return 0;
 	}
   else
 	{
 	  int width_height = dest_rect->bottom - dest_rect->top;	// mana symbols have same width/height
-	  int posx = dest_rect->right - (len * width_height);
+	  int posx = dest_rect->right - width_height;
 	  int posy = dest_rect->top;
 
+	  // We need to draw in reverse order, so consume all tags and process in reverse order
+	  int8_t tags[strlen(p)];	// a char can't expand into more than one tag, so always enough
+	  int8_t* t = tags;
 	  while (*p)
 		{
-		  int8_t tag = convert_initial_mana_tag(&p);
-		  if (!tag)
-			++p;
-		  else
-			{
-			  draw_mana_symbol(hdc, tag, posx, posy, width_height, width_height);
-			  posx += width_height;
-			}
+		  *t = convert_initial_mana_tag(&p);
+		  if (*t)
+			++t;
 		}
+	  --t;
+
+	  while (t >= tags)
+		posx -= draw_mana_symbol(hdc, *t--, posx, posy, width_height, width_height, 1, cfg);
+
+	  return (dest_rect->right - width_height) - posx;
 	}
 }
 
@@ -772,6 +759,17 @@ strip_planeswalker_base_loyalty(char* srcdest)
 		{
 		  *p = 0;
 		  return -1;
+		}
+	}
+
+  if (p - srcdest >= 7
+	  && !strcmp(p - 6, "(1d4+1)"))
+	{
+	  p -= 7;
+	  if (*p == ' ')
+		{
+		  *p = 0;
+		  return -141;
 		}
 	}
 
@@ -813,8 +811,8 @@ get_title_text_override_color(PicHandleNames framenum, void* alpha_xform,
 			case FRAME_MODERN_SPELL_HYBRID_WHITE_BLACK:
 			  if (white_black_visible)
 				return white_black_colorref;
+			  // else fall through
 
-			  // otherwise, fall through
 			case FRAME_MODERN_LAND_COLORLESS:
 			case FRAME_MODERN_LAND_WHITE:
 			case FRAME_MODERN_LAND_GOLD_MIN ... FRAME_MODERN_LAND_GOLD_MAX:
@@ -864,7 +862,8 @@ get_fullcard_rulestext_color(PicHandleNames framenum)
 		case FRAME_MODERN_LAND_GOLD_WHITE_BLACK:	case FRAME_MODERN_ARTIFACT_LAND_GOLD_WHITE_BLACK:
 		  if (cfg->fullcard_rules_on_white_black_land_visible)
 			return cfg->fullcard_rules_on_white_black_land_color.colorref;
-		  // otherwise, fall through
+		  // else fall through
+
 		case FRAME_MODERN_LAND_BLACK:				case FRAME_MODERN_ARTIFACT_LAND_BLACK:
 		case FRAME_MODERN_LAND_BLUE:				case FRAME_MODERN_ARTIFACT_LAND_BLUE:
 		case FRAME_MODERN_LAND_GREEN:				case FRAME_MODERN_ARTIFACT_LAND_GREEN:
@@ -965,7 +964,7 @@ draw_fullcard_frame(HDC hdc, PicHandleNames framenum, GpImageAttributes** alpha_
 
 static COLORREF
 draw_fullcard_dfcsym_tombstone_title(HDC hdc, const card_ptr_t* cp, const Rarities* r, PicHandleNames framenum,
-									 GpImageAttributes* alpha_xform)
+									 GpImageAttributes* alpha_xform, int change_name_csvid, int manacost_width)
 {
   RECT rect_title;
   CopyRect(&rect_title, &cfg->fullcard_title);
@@ -984,20 +983,22 @@ draw_fullcard_dfcsym_tombstone_title(HDC hdc, const card_ptr_t* cp, const Rariti
   if (cfg->fullcard_type_icon_visible && !(tombstone_drawn && cfg->fullcard_type_icon_suppressed_by_tombstone))
 	blt_type_icon(hdc, &cfg->fullcard_type_icon, cp, framenum);
 
-  int rt = 0;
-  if (has_manacost(cp) && cfg->fullcard_curve_mana_diameter <= 0)
-	rt = manacost_width(hdc, &cfg->fullcard_mana, cp);
+  int rt = manacost_width;
   if (rt > 0)
 	rt = cfg->fullcard_mana.right - rt - 6; // wanted space between name and mana cost
   else
 	rt = cfg->fullcard_title.right;
 
+  const char* card_title = cp->name;
+  if (change_name_csvid >= 0)
+	card_title = get_card_ptr(change_name_csvid)->name;
+
   SIZE textsize;
-  int fnt, len = strlen(cp->name);
+  int fnt, len = strlen(card_title);
   for (fnt = BIGCARDTITLE_FONT; fnt < BIGCARDTITLE_FONT9; ++fnt)
 	{
 	  SelectObject(hdc, fonts[fnt]);
-	  GetTextExtentPoint32(hdc, cp->name, len, &textsize);
+	  GetTextExtentPoint32(hdc, card_title, len, &textsize);
 	  if (rect_title.left + textsize.cx <= rt)
 		goto found_bigcardtitle_font;
 	}
@@ -1019,7 +1020,8 @@ draw_fullcard_dfcsym_tombstone_title(HDC hdc, const card_ptr_t* cp, const Rariti
 
   SetTextAlign(hdc, cfg->fullcard_title_center ? TA_CENTER : TA_LEFT);
 
-  draw_text_with_shadow_at_x(hdc, &rect_title, pos, &cfg->fullcard_title_txt, title_text_override_color, cp->name, len);
+  draw_text_with_shadow_at_x(hdc, &rect_title, pos, &cfg->fullcard_title_txt, title_text_override_color, card_title,
+							 len);
 
   if (cfg->fullcard_title_center)
 	SetTextAlign(hdc, TA_LEFT);
@@ -1032,8 +1034,7 @@ draw_fullcard_type(HDC hdc, const card_ptr_t* cp, COLORREF title_text_override_c
 {
   int loyalty = 0;
 
-  if ((cp->card_type != (uint32_t)(-1) && cp->card_type != CP_TYPE_NONE)	// deliberately non-narrowed
-	  || parent == PARENT_SHANDALAR)
+  if (cp->type_text != NULL)
 	{
 	  char buf[100];	// longest observed: Jeska, Warrior Adept at 44
 
@@ -1144,14 +1145,14 @@ hsv_to_bgr(const Hsv* hsv, uint8_t* bgr)
 void make_frame(PicHandleNames frame);
 
 static void
-draw_fullcard_watermark(HDC hdc, const Rarities* r, const RECT* rect_rulestext)
+draw_fullcard_watermark(HDC hdc, const Rarities* r, expansion_t exp, const RECT* rect_rulestext)
 {
   if (!r || r->watermark == 0xFF)
 	return;
 
   Watermark* wmark = &watermarks[r->watermark];
 
-  if (wmark->expansions && !cfg->fullcard_watermark_outside_set && !wmark->expansions[r->default_expansion])
+  if (wmark->expansions && !cfg->fullcard_watermark_outside_set && !wmark->expansions[exp])
 	return;
 
   RECT rect_watermark;
@@ -1219,10 +1220,12 @@ draw_fullcard_watermark(HDC hdc, const Rarities* r, const RECT* rect_rulestext)
   // wmarkdata now contains data from watermark.  We use its alpha, and modify rgb from the existing image.
   INT wmark_stride = abs(wmarkdata.Stride);
   uint8_t* prevbits = bmbits;
-  for (int yp = 0; yp < height; ++yp)
+  int yp;
+  for (yp = 0; yp < height; ++yp)
 	{
 	  uint8_t* wmarkbits = (uint8_t*)wmarkdata.Scan0 + yp * wmark_stride;
-	  for (int xp = 0; xp < width; ++xp, wmarkbits += 4, prevbits += 4)
+	  int xp;
+	  for (xp = 0; xp < width; ++xp, wmarkbits += 4, prevbits += 4)
 		if (wmarkbits[3])	// alpha
 		  {
 			int alpha = wmarkbits[3];
@@ -1381,8 +1384,8 @@ draw_fullcard_loyalty_costs(HDC hdc, const RECT* rect_rulestext, LoyaltyCost* lo
 
 static void
 draw_fullcard_textbox_contents(HDC hdc, const card_ptr_t* cp, RECT* rect_rulestext, char* rules_text,
-							   const Rarities* r, PicHandleNames framenum, GpImageAttributes* alpha_xform,
-							   int is_a_planeswalker)
+							   const Rarities* r, expansion_t exp, PicHandleNames framenum,
+							   GpImageAttributes* alpha_xform, int is_a_planeswalker)
 {
   if (!*rules_text)	// i.e., not already computed
 	strip_hack_and_sleight_symbols(rules_text, cp->rules_text);
@@ -1393,7 +1396,7 @@ draw_fullcard_textbox_contents(HDC hdc, const card_ptr_t* cp, RECT* rect_ruleste
   int show_loyalty_costs = is_a_planeswalker && cfg->fullcard_show_loyalty_cost;
 
   // Watermark - draw after calculating text height and maybe expanding textbox, but before actually drawing text
-  draw_fullcard_watermark(hdc, r, rect_rulestext);
+  draw_fullcard_watermark(hdc, r, exp, rect_rulestext);
 
   RECT rect_flavor_text;
   CopyRect(&rect_flavor_text, rect_rulestext);
@@ -1439,43 +1442,56 @@ draw_fullcard_power_toughness(HDC hdc, PicHandleNames framenum, GpImageAttribute
   const char* exp2 = "\262";
 
   // Power
-  if (hack_power < 100)
-	sprintf(buf, "%d/", hack_power);
-  else if (hack_power == 100)
-	sprintf(buf, "%s/", star);
-  else if (hack_power < 200)
-	sprintf(buf, "%d+%s/", hack_power - 100, star);
-  else if (hack_power < 300)
-	sprintf(buf, "%d-%s" "/", hack_power - 200, star);
-  else if (hack_power < 400)
+  int pow = hack_power;
+  if (pow > 0 && (pow & 0x4000))
 	{
-	  if (hack_toughness == 300)
+	  pow &= ~0x4000;
+	  pow += 100;
+	}
+
+  if (pow < 100)
+	sprintf(buf, "%d/", pow);
+  else if (pow == 100)
+	sprintf(buf, "%s/", star);
+  else if (pow < 200)
+	sprintf(buf, "%d+%s/", pow - 100, star);
+  else if (pow < 300)
+	sprintf(buf, "%d-%s" "/", pow - 200, star);
+  else if (pow < 400)
+	{
+	  if (pow == 300)
 		sprintf(buf, "%s/", half);
 	  else
-		sprintf(buf, "%d%s/", hack_power - 300, half);
+		sprintf(buf, "%d%s/", pow - 300, half);
 	}
-  else // hack_power == 500
+  else // pow == 500
 	sprintf(buf, "%s%s/", star, exp2);
 
   char* p = buf + strlen(buf);
 
   // Toughness
-  if (hack_toughness < 100)
-	sprintf(p, "%d", hack_toughness);
-  else if (hack_toughness == 100)
-	sprintf(p, "%s", star);
-  else if (hack_toughness < 200)
-	sprintf(p, "%d+%s", hack_toughness - 100, star);
-  else if (hack_toughness < 300)
-	sprintf(p, "%d-%s", hack_toughness - 200, star);
-  else if (hack_toughness < 400)
+  int tgh = hack_toughness;
+  if (tgh > 0 && (tgh & 0x4000))
 	{
-	  if (hack_toughness == 300)
+	  tgh &= ~0x4000;
+	  tgh += 100;
+	}
+  if (tgh < 100)
+	sprintf(p, "%d", tgh);
+  else if (tgh == 100)
+	sprintf(p, "%s", star);
+  else if (tgh < 200)
+	sprintf(p, "%d+%s", tgh - 100, star);
+  else if (tgh < 300)
+	sprintf(p, "%d-%s", tgh - 200, star);
+  else if (tgh < 400)
+	{
+	  if (tgh == 300)
 		sprintf(p, "%s", half);
 	  else
-		sprintf(p, "%d%s", hack_toughness - 300, half);
+		sprintf(p, "%d%s", tgh - 300, half);
 	}
-  else // hack_toughness == 500
+  else // tgh == 500
 	sprintf(p, "%s%s", star, exp2);
 
   int pos = (cfg->fullcard_powertoughness_center
@@ -1497,12 +1513,20 @@ draw_fullcard_base_loyalty(HDC hdc, int loyalty, GpImageAttributes* alpha_xform)
 
   SetTextAlign(hdc, TA_CENTER);
   char buf[10];
+
+  float narrow_ratio = -1.0f;
   if (loyalty == -1)	// X
 	strcpy(buf, "X");
+  else if (loyalty == -141)	// 1d4+1
+	{
+	  strcpy(buf, "1d4+1");
+	  narrow_ratio = 0.65f;
+	}
   else
 	sprintf(buf, "%d", loyalty);
 
-  draw_text_with_shadow_at_x(hdc, &cfg->fullcard_loyalty_base, pos, &cfg->fullcard_loyalty_txt, -1, buf, -1);
+  draw_text_with_shadow_at_x_narrowed(hdc, &cfg->fullcard_loyalty_base, pos, &cfg->fullcard_loyalty_txt, -1, buf, -1,
+									  narrow_ratio);
 }
 
 static void
@@ -1546,9 +1570,9 @@ draw_fullcard_vanguard(HDC hdc, const card_ptr_t* cp)
 }
 
 static border_t
-get_border_color_from_rarity(const Rarities* r, uint32_t csvid)
+get_border_color_from_expansion(expansion_t exp, uint32_t csvid)
 {
-  switch (r->default_expansion)
+  switch (exp)
 	{
 	  case EXPANSION_UNLIMITED_EDITION:
 	  case EXPANSION_REVISED_EDITION:
@@ -1568,6 +1592,7 @@ get_border_color_from_rarity(const Rarities* r, uint32_t csvid)
 	  case EXPANSION_UNGLUED:
 	  case EXPANSION_UNHINGED:
 	  case EXPANSION_UNSTABLE:
+	  case EXPANSION_MYSTERY_BOOSTER:
 		return BORDER_SILVER;
 
 	  case EXPANSION_PROMO:
@@ -1594,20 +1619,32 @@ get_border_color_from_rarity(const Rarities* r, uint32_t csvid)
 			case CARD_ID_PLOTS_THAT_SPAN_CENTURIES:
 			case CARD_ID_YOUR_INESCAPABLE_DOOM:
 
-			// Heroes of the Realm cards, though at least Dungeon Master should really have been silver.
+			/* Heroes of the Realm cards, though at least Dungeon Master and Optimus Prime, Inspiring Leader
+			 * should really have been silver. */
 			case CARD_ID_CHANDRA_GREMLIN_WRANGLER:
+			case CARD_ID_DIABOLICAL_SALVATION:
 			case CARD_ID_DUNGEON_MASTER:
+			case CARD_ID_INZERVA_MASTER_OF_INSIGHTS:
+			case CARD_ID_KHARIS_THE_BEHOLDER:
+			case CARD_ID_MODO_THE_GNARLED_ORACLE:
 			case CARD_ID_NIRA_HELLKITE_DUELIST:
+			case CARD_ID_OPTIMUS_PRIME_INSPIRING_LEADER:
+			case CARD_ID_SOL_ADVOCATE_ETERNAL:
+			case CARD_ID_THE_LEGEND_OF_ARENA:
 
 			// MTG:Arena New-Player-Experience cards, never printed on paper.
 			case CARD_ID_ANGELIC_REWARD:
+			case CARD_ID_BALOTH_PACKHUNTER:
 			case CARD_ID_BLINDING_RADIANCE:
+			case CARD_ID_COMPOUND_FRACTURE:
 			case CARD_ID_CONFRONT_THE_ASSAULT:
 			case CARD_ID_CRUEL_CUT:
 			case CARD_ID_FERAL_ROAR:
 			case CARD_ID_GOBLIN_BRUISER:
 			case CARD_ID_GOBLIN_GANG_LEADER:
+			case CARD_ID_HALLOWED_PRIEST:
 			case CARD_ID_INSPIRING_COMMANDER:
+			case CARD_ID_MARDU_OUTRIDER:
 			case CARD_ID_NIMBLE_PILFERER:
 			case CARD_ID_OGRE_PAINBRINGER:
 			case CARD_ID_RIVERS_FAVOR:
@@ -1615,9 +1652,32 @@ get_border_color_from_rarity(const Rarities* r, uint32_t csvid)
 			case CARD_ID_SHRINE_KEEPER:
 			case CARD_ID_SOULHUNTER_RAKSHASA:
 			case CARD_ID_TACTICAL_ADVANTAGE:
+			case CARD_ID_TIN_STREET_CADET:
 			case CARD_ID_TITANIC_PELAGOSAUR:
 			case CARD_ID_TREETOP_WARDEN:
 			case CARD_ID_ZEPHYR_GULL:
+
+			// Game Night
+			case CARD_ID_AVATAR_OF_GROWTH:
+			case CARD_ID_GOBLIN_GOLIATH:
+			case CARD_ID_INSPIRED_SPHINX:
+			case CARD_ID_MILITANT_ANGEL:
+			case CARD_ID_ROT_HULK:
+
+			// Game Night 2019
+			case CARD_ID_CALCULATING_LICH:
+			case CARD_ID_EARTHSHAKER_GIANT:
+			case CARD_ID_FIENDISH_DUO:
+			case CARD_ID_HIGHCLIFF_FELIDAR:
+			case CARD_ID_SPHINX_OF_ENLIGHTENMENT:
+
+			// Zendikar Commander
+			case CARD_ID_ANOWON_THE_RUIN_THIEF:
+			case CARD_ID_ENIGMA_THIEF:
+			case CARD_ID_GEODE_RAGER:
+			case CARD_ID_OBUUN_MUL_DAYA_ANCESTOR:
+			case CARD_ID_TROVE_WARDEN:
+			case CARD_ID_WHISPERSTEEL_DAGGER:
 			  return BORDER_BLACK;
 		  }
 
@@ -1632,17 +1692,17 @@ get_border_color_from_rarity(const Rarities* r, uint32_t csvid)
 border_t
 get_border_color(uint32_t csvid)
 {
-  return get_border_color_from_rarity(get_rarity(csvid), csvid);
+  return get_border_color_from_expansion(get_rarity(csvid)->default_expansion, csvid);
 }
 
 static HBRUSH
-create_border_brush(int big_art_style, const Rarities* r, uint32_t csvid, int* was_black_border)
+create_border_brush(int big_art_style, expansion_t exp, uint32_t csvid, int* was_black_border)
 {
   COLORREF col;
   if (big_art_style == 42)
 	col = RGB(241,217,39);
   else
-	switch (get_border_color_from_rarity(r, csvid))
+	switch (get_border_color_from_expansion(exp, csvid))
 	  {
 		case BORDER_WHITE:
 		  col = cfg->fullcard_white_border_color.colorref;
@@ -1663,13 +1723,13 @@ create_border_brush(int big_art_style, const Rarities* r, uint32_t csvid, int* w
 }
 
 static int
-draw_fullcard_border_initial(HDC hdc, int big_art_style, const Rarities* r, uint32_t csvid)
+draw_fullcard_border_initial(HDC hdc, int big_art_style, expansion_t exp, uint32_t csvid)
 {
   /* This is done before drawing anything else, to ensure there's no transparent strips left over no matter how
    * horribly Windows' drawing functions disagree on where the edges should be. */
 
   int was_black_border = 0;
-  HBRUSH solid_brush = create_border_brush(big_art_style, r, csvid, &was_black_border);
+  HBRUSH solid_brush = create_border_brush(big_art_style, exp, csvid, &was_black_border);
   SelectObject(hdc, solid_brush);
   SelectObject(hdc, GetStockObject(NULL_PEN));
 
@@ -1689,12 +1749,12 @@ draw_fullcard_border_initial(HDC hdc, int big_art_style, const Rarities* r, uint
 }
 
 static void
-draw_fullcard_border(HDC hdc, int big_art_style, const Rarities* r, uint32_t csvid)
+draw_fullcard_border(HDC hdc, int big_art_style, expansion_t exp, uint32_t csvid)
 {
   // Make very, very sure that that the edges are even, even if there are multiple visible frame elements abutting one (as in the futureshifted frames)
   ExcludeClipRect(hdc, cfg->fullcard_frame.left+2, cfg->fullcard_frame.top+2, cfg->fullcard_frame.right-2, cfg->fullcard_frame.bottom-2);
 
-  HBRUSH solid_brush = create_border_brush(big_art_style, r, csvid, NULL);
+  HBRUSH solid_brush = create_border_brush(big_art_style, exp, csvid, NULL);
   SelectObject(hdc, solid_brush);
   SelectObject(hdc, GetStockObject(NULL_PEN));
 
@@ -1793,8 +1853,8 @@ DrawCardBack(HDC hdc, const RECT* dest_rect,
 }
 
 int
-DrawFullCard(HDC hdc, const RECT* dest_rect, const card_ptr_t* cp, int pic_version, int big_art_style,
-			 int expand_text_box, const char* illus)
+DrawFullCardEx(HDC hdc, const RECT* dest_rect, const card_ptr_t* cp, int pic_version, int big_art_style,
+			   int expand_text_box, const char* illus, expansion_t force_exp)
 {
   /* big_art_style is variously 0, 2, 17, or 18 when called from magic.exe or shandalar.exe, depending on the calling
    * function.
@@ -1804,6 +1864,9 @@ DrawFullCard(HDC hdc, const RECT* dest_rect, const card_ptr_t* cp, int pic_versi
    * draw the border normally.  In both cases, BYTE2() is a counter_t, and BYTE3() is a number of counters. */
   if (!hdc || !dest_rect || !cp)
 	return 0;
+
+  if (force_exp < EXPANSION_0 || force_exp > EXPANSION_LAST)
+	force_exp = EXPANSION_0;
 
   (void)illus;
 
@@ -1869,7 +1932,26 @@ DrawFullCard(HDC hdc, const RECT* dest_rect, const card_ptr_t* cp, int pic_versi
   SetViewportOrgEx(hdc, (dest_rect->right + dest_rect->left) / 2, (dest_rect->bottom + dest_rect->top) / 2, NULL);
 
   const Rarities* r = get_rarity(cp->id);
-  PicHandleNames framenum = select_frame(cp, r, -1, -1);
+  PicHandleNames framenum = select_frame(cp, r, -1, -1, pic_version, force_exp);
+
+  expansion_t exp;
+  rarity_t rar;
+  if (force_exp && r->rarity_in_expansion[force_exp])
+	{
+	  exp = force_exp;
+	  rar = r->rarity_in_expansion[force_exp];
+	}
+  else
+	{
+	  exp = r->default_expansion;
+	  rar = r->default_rarity;
+	}
+
+  int change_name = -1;
+#ifdef EXPORT_TO_DRAWCARDLIB_H
+  if (parent == PARENT_SHANDALAR && hack_instance)
+	change_name = hack_instance->aux->change_name_csvid_;
+#endif
 
   int is_a_creature = (hack_power || hack_toughness
 					   || (int8_t)cp->card_type == CP_TYPE_CREATURE
@@ -1881,7 +1963,19 @@ DrawFullCard(HDC hdc, const RECT* dest_rect, const card_ptr_t* cp, int pic_versi
 							   || cp->types[3] == SUBTYPE_CREATURE
 							   || cp->types[4] == SUBTYPE_CREATURE
 							   || cp->types[5] == SUBTYPE_CREATURE
-							   || cp->types[6] == SUBTYPE_CREATURE)));
+							   || cp->types[6] == SUBTYPE_CREATURE
+							   || cp->types[0] == SUBTYPE_VEHICLE
+							   || cp->types[1] == SUBTYPE_VEHICLE
+							   || cp->types[2] == SUBTYPE_VEHICLE
+							   || cp->types[3] == SUBTYPE_VEHICLE
+							   || cp->types[4] == SUBTYPE_VEHICLE
+							   || cp->types[5] == SUBTYPE_VEHICLE
+							   || cp->types[6] == SUBTYPE_VEHICLE)));
+  if (!is_a_creature
+	  && (cp->color & 0xFFFE) == 0xC3D4	// magic number indicating player and card are encoded into color
+	  && is_instance_a_creature(get_displayed_card_instance(cp->color & 0x1, HIWORD(cp->color))))
+	is_a_creature = 1;
+
   int is_a_planeswalker = is_planeswalker_by_cp(cp);
 
   GpImageAttributes* alpha_xform = NULL;
@@ -1893,7 +1987,7 @@ DrawFullCard(HDC hdc, const RECT* dest_rect, const card_ptr_t* cp, int pic_versi
   SetBkMode(hdc, TRANSPARENT);
   SetTextAlign(hdc, TA_LEFT);
 
-  int was_black_border = draw_fullcard_border_initial(hdc, BYTE0(big_art_style), r, cp->id);
+  int was_black_border = draw_fullcard_border_initial(hdc, BYTE0(big_art_style), exp, cp->id);
 
   RECT rect_rulestext, rect_rulesbox;
   CopyRect(&rect_rulestext, &cfg->fullcard_rulestext);
@@ -1914,15 +2008,17 @@ DrawFullCard(HDC hdc, const RECT* dest_rect, const card_ptr_t* cp, int pic_versi
   if (cfg->fullcard_outline_visible && !was_black_border)
 	draw_rect_outline(hdc, &cfg->fullcard_frame, cfg->fullcard_outline_color.colorref);
 
-  COLORREF title_text_override_color = draw_fullcard_dfcsym_tombstone_title(hdc, cp, r, framenum, alpha_xform);
+  int manacost_width = 0;
+  if (has_manacost(cp))
+	manacost_width = draw_manacost(hdc, &cfg->fullcard_mana, cp);
+
+  COLORREF title_text_override_color = draw_fullcard_dfcsym_tombstone_title(hdc, cp, r, framenum, alpha_xform,
+																			change_name, manacost_width);
 
   int loyalty = draw_fullcard_type(hdc, cp, title_text_override_color, is_a_planeswalker, is_a_creature);
 
   if (cfg->fullcard_expansion_visible && r)
-	blt_expansion_symbol(hdc, &cfg->fullcard_expansion, r->default_expansion, r->default_rarity, 0);
-
-  if (has_manacost(cp))
-	draw_manacost(hdc, &cfg->fullcard_mana, cp);
+	blt_expansion_symbol(hdc, &cfg->fullcard_expansion, exp, rar, 0);
 
   if (!suppress_later_art)
 	big_art_exists = draw_fullcard_art(hdc, &cfg->fullcard_art, cp->id, pic_version);
@@ -1936,7 +2032,8 @@ DrawFullCard(HDC hdc, const RECT* dest_rect, const card_ptr_t* cp, int pic_versi
 	  fullcard_expand_text_box(hdc, &rect_rulesbox, framenum, alpha_xform, translucent_frame);
 	}
 
-  draw_fullcard_textbox_contents(hdc, cp, &rect_rulestext, rules_text, r, framenum, alpha_xform, is_a_planeswalker);
+  draw_fullcard_textbox_contents(hdc, cp, &rect_rulestext, rules_text, r, exp, framenum, alpha_xform,
+								 is_a_planeswalker);
 
   if (is_a_creature)
 	draw_fullcard_power_toughness(hdc, framenum, alpha_xform,
@@ -1958,9 +2055,16 @@ DrawFullCard(HDC hdc, const RECT* dest_rect, const card_ptr_t* cp, int pic_versi
 	  draw_counters_for_fullcard(hdc, &rc, counter_type, counters);
 	}
 
-  draw_fullcard_border(hdc, BYTE0(big_art_style), r, cp->id);	// last - it sets clipping
+  draw_fullcard_border(hdc, BYTE0(big_art_style), exp, cp->id);	// last - it sets clipping
 
   RestoreDC(hdc, savedc);
   LeaveCriticalSection(critical_section_for_drawing);
   return big_art_exists;
+}
+
+int
+DrawFullCard(HDC hdc, const RECT* dest_rect, const card_ptr_t* cp, int pic_version, int big_art_style,
+			 int expand_text_box, const char* illus)
+{
+  return DrawFullCardEx(hdc, dest_rect, cp, pic_version, big_art_style, expand_text_box, illus, EXPANSION_0);
 }

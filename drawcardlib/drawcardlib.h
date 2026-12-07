@@ -150,7 +150,10 @@ typedef enum
   FRAMEPARTS(MAGIC2015_HOLO_DFC_BACK),
   FRAMEPARTS(MAGIC2015_PLANESWALKER),
   FRAMEPARTS(MAGIC2015_PLANESWALKER_DFC_FRONT),
-  FRAMEPARTS(MAGIC2015_PLANESWALKER_DFC_BACK),	CARDBK_MAX_FRAMEPART_ALL = CARDBK_MAGIC2015_PLANESWALKER_DFC_BACK_MAX,
+  FRAMEPARTS(MAGIC2015_PLANESWALKER_DFC_BACK),
+  FRAMEPARTS(FULL_ART),
+  FRAMEPARTS(FULL_ART_BAR),
+  FRAMEPARTS(IXALANDS),  CARDBK_MAX_FRAMEPART_ALL = CARDBK_IXALANDS_MAX,
 
 #define BASE_FRAMEPART(framepart)	(framepart < CARDBK_MIN_FRAMEPART ? framepart : ((framepart - CARDBK_MIN_FRAMEPART) % NUM_FRAMEPARTS_PER_FRAMESET) + CARDBK_MIN_FRAMEPART)
 #define FRAMESET_OF_FRAMEPART(framepart)		(framepart < CARDBK_MIN_FRAMEPART ? 0 : (framepart - CARDBK_MIN_FRAMEPART) / NUM_FRAMEPARTS_PER_FRAMESET)
@@ -232,9 +235,15 @@ typedef enum
   FRAMESET(FRAME_MAGIC2015_PLANESWALKER_DFC_FRONT_NYX_),	// Fronts of Planeswalker M15-framed dfc cards that are multitype enchantments
   FRAMESET(FRAME_MAGIC2015_PLANESWALKER_DFC_BACK_),			// Backs of Planeswalker M15-framed dfc cards
   FRAMESET(FRAME_MAGIC2015_PLANESWALKER_DFC_BACK_NYX_),		// Backs of Planeswalker M15-framed dfc cards that are multitype enchantments
+  FRAMESET(FRAME_FULL_ART_),
+  FRAMESET(FRAME_FULL_ART_NYX_),
+  FRAMESET(FRAME_FULL_ART_BAR_),
+  FRAMESET(FRAME_FULL_ART_BAR_NYX_),
+  FRAMESET(FRAME_IXALANDS_),
+  FRAMESET(FRAME_IXALANDS_NYX_),
 
   FRAME_MIN = FRAME_MODERN_MIN,
-  FRAME_MAX = FRAME_MAGIC2015_PLANESWALKER_DFC_BACK_NYX_MAX,
+  FRAME_MAX = FRAME_IXALANDS_NYX_MAX,
 #define FRAMES_PER_FRAMESET	(FRAME_MODERN_NYX_MIN - FRAME_MODERN_MIN)
 
 #define BASE_FRAME(frame)					(frame < FRAME_MIN ? frame : (((frame - FRAME_MIN) % FRAMES_PER_FRAMESET) + FRAME_MIN))
@@ -334,6 +343,8 @@ typedef struct
   COLORDEF_AND_VIS(fullcard_rules_on_white_black_land);
   COLORDEF_AND_VIS(fullcard_vanguard);
 
+  int hybrid_size;
+
   int frames_percent_mixed_on_hybrid;
   int frames_no_early_hybrid_land;
   int frames_two_color_as_hybrid, frames_two_color_as_gold;
@@ -346,6 +357,7 @@ typedef struct
 
   int frames_facedown_creature;
   int frames_artifact_land;
+  int frames_allow_full_art;
 
 #undef COLORDEF_AND_VIS
 #undef COLORDEF_AND_SHADOW_VIS_OFFSET
@@ -357,6 +369,7 @@ typedef struct
   int cardbk_base;
   int frame_base;
 } Config;
+// If any of these change, then so does the interface for get_config_data() - grep for it.
 #define CFG_MODERN								0
 #define CFG_MODERN_DFC_FRONT					1
 #define CFG_MODERN_DFC_BACK						2
@@ -382,7 +395,10 @@ typedef struct
 #define CFG_MAGIC2015_PLANESWALKER				22
 #define CFG_MAGIC2015_PLANESWALKER_DFC_FRONT	23
 #define CFG_MAGIC2015_PLANESWALKER_DFC_BACK		24
-#define MAX_FRAMESET		CFG_MAGIC2015_PLANESWALKER_DFC_BACK
+#define CFG_FULL_ART							25
+#define CFG_FULL_ART_BAR						26
+#define CFG_IXALANDS							27
+#define MAX_FRAMESET		CFG_IXALANDS
 #define CFG_BASE			MAX_FRAMESET + 1	// must be greater than MAX_FRAMESET
 #define MAX_CFG				CFG_BASE
 
@@ -391,10 +407,13 @@ typedef enum
   FRAMES_TRANSLUCENT_COLORLESS_ALSO_NORMAL_FULLCARD_ART = 1,
   FRAMES_TRANSLUCENT_COLORLESS_NO_SMALLCARD_FRAME = 2,
   FRAMES_TRANSLUCENT_COLORLESS_REDRAW_SMALLCARD_ART = 4,
+  FRAMES_TRANSLUCENT_COLORLESS_NO_SMALLCARD_BACKGROUND_ART = 8,
+  FRAMES_TRANSLUCENT_COLORLESS_SMALLART_FULLSIZE = 16,
   FRAMES_TRANSLUCENT_COLORLESS_ENABLED = (1<<31)	// Used internally to simplify logic a bit.
 } FramesTranslucentColorless;
 
-extern Watermark watermarks[256];	// Up to 255 may be defined, plus one as a sentinel
+#define MAX_WATERMARKS	255	// any higher and Rarities::watermark needs to increase size
+extern Watermark watermarks[MAX_WATERMARKS + 1];	// Including one as a sentinel
 
 extern Config configs[MAX_CFG + 1];
 extern Config* cfg;	// configuration for current frametype.  Only accurate after a call to select_frame().
@@ -428,6 +447,7 @@ DLLIMPORT int IsSmallArtIn(int id, int version);
 DLLIMPORT int LoadBigArt(int id, int version, int width, int height);
 DLLIMPORT int LoadSmallArt(int id, int version, int width, int height);
 DLLIMPORT int ReloadSmallArtIfWrongSize(int id, int version, int width, int heigt);
+DLLIMPORT int ArtIsPortrait(int id, int version);
 
 /**************** Public API ****************/
 BOOL WINAPI DllMain(HINSTANCE dll, DWORD reason, LPVOID reserved);
@@ -435,18 +455,23 @@ int CalcDrawManaText(HDC hdc, const RECT* rect, const char* str);
 int DestroyAllCardBackgrounds(void);
 int DrawCardBack(HDC hdc, const RECT* dest_rect, /* An appalling hack to use this as an interface for other functions, but still safer than adding new imports. */ unsigned int mode, int arg1, int arg2, int arg3, int arg4);
 int DrawFullCard(HDC hdc, const RECT* rect, const card_ptr_t* cp, int version, int big_art_style, int expand_text_box, const char* illus);
+int DrawFullCardEx(HDC hdc, const RECT* rect, const card_ptr_t* cp, int version, int big_art_style, int expand_text_box, const char* illus, expansion_t force_exp);
 int DrawManaText(HDC hdc, const RECT* dest_rect, const char* str, int drawflag);
-int DrawSmallCard(HDC hdc, const RECT* card_rect, const card_ptr_t* cp, int version, int mode, int player, int card);
-int DrawSmallCardTitle(HDC hdc, const RECT* dest_rect, const char* card_title, int color, int controlled_by_owner, const card_ptr_t* cp, int player, int card);	// last three arguments valid only if controlled_by_owner & 0x8
+int DrawSmallCard(HDC hdc, const RECT* card_rect, const card_ptr_t* cp, int version, int mode);
+int DrawSmallCardEx(HDC hdc, const RECT* card_rect, const card_ptr_t* cp, int version, int mode, int player, int card, expansion_t force_exp);
+int DrawSmallCardTitle(HDC hdc, const RECT* dest_rect, const char* card_title, int color, int controlled_by_owner, const card_ptr_t* cp, int player, int card, int version);	// last three arguments valid only if controlled_by_owner & 0x8
 const Rarities* get_rarity(int csvid);
 ExpansionCategory expansion_category(int expansion);
 void initialize_for_shandalar(card_data_t* real_cards_data, card_ptr_t* real_cards_ptr);
 void draw_special_counters(HDC hdc, const RECT* rect, int player, int card);
 void get_special_counter_rect(RECT* rect_dest, const RECT* rect_src, int num);
 void draw_standard_counters(HDC hdc, const RECT* rect, int player, int card);
-int get_frame_type(const card_ptr_t* cp);	// Returns 0 for classic frame, 1 for modern, 2 for timeshift, 3 for futureshift, 4 for 2015, -1 for special.
+int get_frame_type(const card_ptr_t* cp, int pic_version);	// Returns 0 for classic frame, 1 for modern, 2 for timeshift, 3 for futureshift, 4 for 2015, -1 for special.
 border_t get_border_color(uint32_t csvid);
 const Watermark* get_watermarks(void);	// returns &watermarks[0]
+void get_config_data(int cfgnum, int query_code, void* out);	// sets *out to be a value in configs[cfgnum].  The only currently-valid values of query_code are 1 (fullcard_expansion_visible) and 2 (fullcard_expansion_no_early_core_sets); both expect out to be a pointer to int.
+void blt_expansion_symbol(HDC hdc, const RECT* dest_rect, expansion_t expansion, rarity_t rarity,
+						  int rarity_override_mode);
 
 /**************** In config.c ****************/
 void assign_default_rarities(void);
@@ -456,23 +481,27 @@ int prepare_fonts_and_imgs(void);
 int read_cfg(void);
 
 /**************** In drawcardlib.c ****************/
+extern card_instance_t* hack_instance;	// Instance of the currently-drawn card, if known.  Only accurate after a call to select_frame().
+
 void del_obj(HGDIOBJ* obj);
 void draw_rect_outline(HDC hdc, const RECT* rect, COLORREF color);
 void draw_text_with_shadow(HDC hdc, RECT* rect, const TextWithShadow* tws, COLORREF override_color, const char* str, int len);	// override_color, len == -1 for default
 void draw_text_with_shadow_at_x(HDC hdc, RECT* rect, int x_pos, const TextWithShadow* tws, COLORREF override_color, const char* str, int len);	// override_color, len == -1 for default
+void draw_text_with_shadow_at_x_narrowed(HDC hdc, RECT* rect, int x_pos, const TextWithShadow* tws, COLORREF override_color, const char* str, int len, double ratio);	// Reduces distance from the start of one character to the next by a factor of ratio (but not the width of the characters themselves!).  Low-quality hack.  Equivalent to draw_text_with_shadow_at_x() if ratio < 0 or text length >= 100.
 void gdip_blt(HDC hdc, const RECT* dest_rect, PicHandleNames frame, int src_x, int src_y, int width, int height, GpImageAttributes* alpha_xform);
 void gdip_blt_whole(HDC hdc, const RECT* dest_rect, PicHandleNames frame, GpImageAttributes* alpha_xform);
 const card_data_t* get_card_data_from_csvid(uint32_t csvid);
+const card_ptr_t* get_card_ptr(int csvid);
 card_instance_t* get_displayed_card_instance(int player, int card);
 const char* get_pichandlename(PicHandleNames handle_name, int idx);
+int is_instance_a_creature(card_instance_t* inst);	// precondition: inst != NULL
 int is_planeswalker_by_cp(const card_ptr_t* cp);
 int is_vanguard_by_cp(const card_ptr_t* cp);
 void popup(const char* title, const char* fmt, ...);
-PicHandleNames select_frame(const card_ptr_t* cp, const Rarities* r, int player, int card);	// player and card should be -1,-1 when unknown or invalid
+PicHandleNames select_frame(const card_ptr_t* cp, const Rarities* r, int player, int card, int pic_version, expansion_t force_exp);	// player and card should be -1,-1 when unknown or invalid
 void make_gpic_from_pic(PicHandleNames picnum);
 
 /**************** In drawfullcard.c ****************/
-void blt_expansion_symbol(HDC hdc, const RECT* dest_rect, EXPANSION_t expansion, rarity_t rarity, int smallcard);
 void blt_dfc_symbol(HDC hdc, const RECT* dest_rect, uint8_t dfc_sym);
 COLORREF get_title_text_override_color(PicHandleNames framenum, void* alpha_xform,
 									   int light_visible, COLORREF light_colorref,
@@ -486,7 +515,7 @@ void draw_counters_for_fullcard(HDC hdc, const RECT* rect, counter_t counter_typ
 int calc_draw_mana_text(HDC hdc, const RECT* rect, const char* str, int rules_text_flag, int no_additional_space, LoyaltyCost* loyalty);
 int draw_mana_text(HDC hdc, const RECT* dest_rect, const char* str, int drawflag, int rules_text_flag, int no_additional_space, LoyaltyCost* loyalty);
 int convert_initial_mana_tag(const char** src_string);
-void draw_mana_symbol(HDC hdc, char c, int x, int y, int wid, int hgt);
+int draw_mana_symbol(HDC hdc, char c, int x, int y, int wid, int hgt, int rescale_phyrexian, Config* cfg_for_phy_rescale);
 CountColors manacost_to_count_colors(const card_ptr_t* cp);
 void init_mana_tags(void);
 

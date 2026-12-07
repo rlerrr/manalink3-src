@@ -5,114 +5,123 @@
 #include "drawcardlib.h"
 
 #define MANA_SYMBOLS 65
-signed char mana_tags[MANA_SYMBOLS * 3 + 1] =
+#define REDUNDANT_MANA_SYMBOLS 20	// 10 reversed hybrid, 10 reversed phyrexian hybrid
+static signed char mana_tags[(MANA_SYMBOLS + REDUNDANT_MANA_SYMBOLS) * 4 + 4] =
 {
+  // 3 letter tags must be checked before double
+#define MANA_TAG_PHYREXIAN_HYBRID_MAX -48
+  -48, 'P', 'W', 'U', -48, 'P', 'U', 'W',
+  -49, 'P', 'W', 'B', -49, 'P', 'B', 'W',
+  -50, 'P', 'U', 'B', -50, 'P', 'B', 'U',
+  -51, 'P', 'U', 'R', -51, 'P', 'R', 'U',
+  -52, 'P', 'B', 'R', -52, 'P', 'R', 'B',
+  -53, 'P', 'B', 'G', -53, 'P', 'G', 'B',
+  -54, 'P', 'R', 'G', -54, 'P', 'G', 'R',
+  -55, 'P', 'R', 'W', -55, 'P', 'W', 'R',
+  -56, 'P', 'G', 'W', -56, 'P', 'W', 'G',
+  -57, 'P', 'G', 'U', -57, 'P', 'U', 'G',
+#define MANA_TAG_PHYREXIAN_HYBRID_MIN -57
+
+  // 2 letter tags must be checked before single
 #define MANA_TAG_HYBRID_MAX -38
-  -38, 'B', 'U',	// 2 letter tags must be checked before single
-  -39, 'B', 'G',
-  -40, 'B', 'R',
-  -41, 'B', 'W',
-  -42, 'U', 'B',
-  -43, 'U', 'G',
-  -44, 'U', 'R',
-  -45, 'U', 'W',
-  -46, 'G', 'B',
-  -47, 'G', 'U',
-  -48, 'G', 'R',
-  -49, 'G', 'W',
-  -50, 'R', 'B',
-  -51, 'R', 'U',
-  -52, 'R', 'G',
-  -53, 'R', 'W',
-  -54, 'W', 'B',
-  -55, 'W', 'U',
-  -56, 'W', 'G',
-  -57, 'W', 'R',
-#define MANA_TAG_HYBRID_MIN -57
+  -38, 'W', 'U', 0,   -38, 'U', 'W', 0,
+  -39, 'W', 'B', 0,   -39, 'B', 'W', 0,
+  -40, 'U', 'B', 0,   -40, 'B', 'U', 0,
+  -41, 'U', 'R', 0,   -41, 'R', 'U', 0,
+  -42, 'B', 'R', 0,   -42, 'R', 'B', 0,
+  -43, 'B', 'G', 0,   -43, 'G', 'B', 0,
+  -44, 'R', 'G', 0,   -44, 'G', 'R', 0,
+  -45, 'R', 'W', 0,   -45, 'W', 'R', 0,
+  -46, 'G', 'W', 0,   -46, 'W', 'G', 0,
+  -47, 'G', 'U', 0,   -47, 'U', 'G', 0,
+#define MANA_TAG_HYBRID_MIN -47
 
 #define MANA_TAG_TWO_NUMBER_MAX -12
-  -12, '1', '0',
-  -13, '1', '1',
-  -14, '1', '2',
-  -15, '1', '3',
-  -16, '1', '4',
-  -17, '1', '5',
-  -18, '1', '6',
-  -19, '1', '7',
-  -20, '1', '8',
-  -21, '1', '9',
-  -22, '2', '0',
+  -12, '1', '0', 0,
+  -13, '1', '1', 0,
+  -14, '1', '2', 0,
+  -15, '1', '3', 0,
+  -16, '1', '4', 0,
+  -17, '1', '5', 0,
+  -18, '1', '6', 0,
+  -19, '1', '7', 0,
+  -20, '1', '8', 0,
+  -21, '1', '9', 0,
+  -22, '2', '0', 0,
 #define MANA_TAG_TWO_NUMBER_MIN -22
 
 #define MANA_TAG_MONO_HYBRID_MAX -58
-  -58, '2', 'B',
-  -59, '2', 'U',
-  -60, '2', 'G',
-  -61, '2', 'R',
-  -62, '2', 'W',
+  -58, '2', 'B', 0,
+  -59, '2', 'U', 0,
+  -60, '2', 'G', 0,
+  -61, '2', 'R', 0,
+  -62, '2', 'W', 0,
 #define MANA_TAG_MONO_HYBRID_MIN -62
 
 #define MANA_TAG_PHYREXIAN_MAX -25
-  -25, 'P', 'B',
-  -26, 'P', 'U',
-  -27, 'P', 'G',
-  -28, 'P', 'R',
-  -29, 'P', 'W',
+  -25, 'P', 'B', 0,
+  -26, 'P', 'U', 0,
+  -27, 'P', 'G', 0,
+  -28, 'P', 'R', 0,
+  -29, 'P', 'W', 0,
 #define MANA_TAG_PHYREXIAN_MIN -29
 
 #define MANA_TAG_X -1
-   -1, 'X', 0,
+   -1, 'X', 0,   0,
 
 #define MANA_TAG_ONE_NUMBER_MAX -2
-   -2, '0', 0,
-   -3, '1', 0,
-   -4, '2', 0,
-   -5, '3', 0,
-   -6, '4', 0,
-   -7, '5', 0,
-   -8, '6', 0,
-   -9, '7', 0,
-  -10, '8', 0,
-  -11, '9', 0,
+   -2, '0', 0,   0,
+   -3, '1', 0,   0,
+   -4, '2', 0,   0,
+   -5, '3', 0,   0,
+   -6, '4', 0,   0,
+   -7, '5', 0,   0,
+   -8, '6', 0,   0,
+   -9, '7', 0,   0,
+  -10, '8', 0,   0,
+  -11, '9', 0,   0,
 #define MANA_TAG_ONE_NUMBER_MIN -11
 
 #define MANA_TAG_SNOW -23
-  -23, 'I', 0,
+  -23, 'I', 0,   0,
 
 #define MANA_TAG_CHAOS -24
-  -24, 'A', 0,
+  -24, 'A', 0,   0,
 
 #define MANA_TAG_COLORLESS -30
-  -30, 'C', 0,
+  -30, 'C', 0,   0,
 
 #define MANA_TAG_COLOR_MAX -31
-  -31, 'B', 0,
-  -32, 'U', 0,
-  -33, 'G', 0,
-  -34, 'R', 0,
-  -35, 'W', 0,
+  -31, 'B', 0,   0,
+  -32, 'U', 0,   0,
+  -33, 'G', 0,   0,
+  -34, 'R', 0,   0,
+  -35, 'W', 0,   0,
 #define MANA_TAG_COLOR_MIN -35
 
 #define MANA_TAG_TAP -36
-  -36, 'T', 0,
+  -36, 'T', 0,   0,
 
 #define MANA_TAG_UNTAP -37
-  -37, 'Q', 0,
+  -37, 'Q', 0,   0,
 
 #define MANA_TAG_OR -63
-  -63, '/', 0,
+  -63, '/', 0,   0,
 
 #define MANA_TAG_ENERGY -64
-  -64, 'E', 0,
+  -64, 'E', 0,   0,
 
 #define MANA_TAG_PLANESWALKER -65
-  -65, 'L', 0,
+  -65, 'L', 0,   0,
 
-  0
+  0, 0, 0, 0
 };
 
 CountColors mana_tag_to_count_colors[255] = { 0 };
+char is_rescale[255] = {0};
 
+#define RESCALE(v, scale) ((int64_t)v * scale / 100)
+#define IS_RESCALE(tag)	(is_rescale[((uint8_t)tag)])
 
 void
 init_mana_tags(void)
@@ -125,7 +134,7 @@ init_mana_tags(void)
   single_mana[(uint8_t)'W'] = COUNT_COLOR_WHITE;
 
   int i;
-  for (i = 0; mana_tags[i]; i += 3)
+  for (i = 0; mana_tags[i]; i += 4)
 	switch (mana_tags[i])
 	  {
 		case MANA_TAG_COLOR_MIN ... MANA_TAG_COLOR_MAX:
@@ -135,22 +144,46 @@ init_mana_tags(void)
 		case MANA_TAG_MONO_HYBRID_MIN ... MANA_TAG_MONO_HYBRID_MAX:
 		case MANA_TAG_PHYREXIAN_MIN ... MANA_TAG_PHYREXIAN_MAX:
 		  mana_tag_to_count_colors[(uint8_t)mana_tags[i]] = single_mana[(uint8_t)mana_tags[i + 2]] | COUNT_COLOR_MONO;
+		  is_rescale[(uint8_t)mana_tags[i]] = 1;
 		  break;
 
 		case MANA_TAG_HYBRID_MIN ... MANA_TAG_HYBRID_MAX:
-		  mana_tag_to_count_colors[(uint8_t)mana_tags[i]] = single_mana[(uint8_t)mana_tags[i + 1]] | single_mana[(uint8_t)mana_tags[i + 2]] | COUNT_COLOR_HYBRID;
+		  mana_tag_to_count_colors[(uint8_t)mana_tags[i]] = (single_mana[(uint8_t)mana_tags[i + 1]]
+															 | single_mana[(uint8_t)mana_tags[i + 2]]
+															 | COUNT_COLOR_HYBRID);
+		  is_rescale[(uint8_t)mana_tags[i]] = 1;
+		  break;
+
+		case MANA_TAG_PHYREXIAN_HYBRID_MIN ... MANA_TAG_PHYREXIAN_HYBRID_MAX:
+		  mana_tag_to_count_colors[(uint8_t)mana_tags[i]] = (single_mana[(uint8_t)mana_tags[i + 2]]
+															 | single_mana[(uint8_t)mana_tags[i + 3]]
+															 | COUNT_COLOR_HYBRID);
+		  is_rescale[(uint8_t)mana_tags[i]] = 1;
 		  break;
 	  }
 }
 
-void
-draw_mana_symbol(HDC hdc, char c, int x, int y, int wid, int hgt)
+int
+draw_mana_symbol(HDC hdc, char c, int x, int y, int wid, int hgt, int rescale_phyrexian, Config* cfg_for_phy_rescale)
 {
+  if (rescale_phyrexian && IS_RESCALE(c))
+	{
+	  if (!cfg_for_phy_rescale)
+		cfg_for_phy_rescale = &configs[CFG_BASE];
+
+	  int new_wid = RESCALE(wid, cfg_for_phy_rescale->hybrid_size);
+	  int new_hgt = RESCALE(hgt, cfg_for_phy_rescale->hybrid_size);
+	  x -= (new_wid - wid);
+	  y -= (new_hgt - hgt) / 2;
+	  wid = new_wid;
+	  hgt = new_hgt;
+	}
+
   if (!hdc)
-	return;
+	return wid;
 
   if ((uint8_t)c < (uint8_t)(-MANA_SYMBOLS))
-	return;
+	return wid;
 
   make_gpic_from_pic(MANASYMBOLS);
 
@@ -180,6 +213,8 @@ draw_mana_symbol(HDC hdc, char c, int x, int y, int wid, int hgt)
 
   GdipDisposeImage(cropped);
   GdipDeleteGraphics(gfx);
+
+  return wid;
 }
 
 CountColors
@@ -217,7 +252,9 @@ manacost_to_count_colors(const card_ptr_t* cp)
   return rval;
 }
 
-/* This takes a pointer to a string.  If it starts with a mana tag, it advances the pointer to the next char after the tag and returns the mana tag's code.
+/* This takes a pointer to a string.  If it starts with a mana tag, it advances the pointer to the next char after the
+ * tag and returns the mana tag's code.
+ * If it starts with "||" or "| ", return 0 - the former is undoubled later, and the latter passed through.
  * If it starts with a | but not a valid mana tag, it advances the pointer by one and returns 0.
  * If it doesn't start with a mana tag, it just returns 0. */
 int
@@ -227,30 +264,45 @@ convert_initial_mana_tag(const char** src_string)
 
   if (*p != '|')
 	return 0;
+  if (p[1] == '|' || p[1] == ' ')	// "| " or "||" should be output as just '|'
+	return 0;
 
   ++p;
 
-  int16_t needle = *(const int16_t*)p;
+  const int8_t* needle = (const int8_t*)p;
 
   signed char mana_tag_tag;
   signed char* mana_tag_entry;
-  for (mana_tag_entry = mana_tags; ((mana_tag_tag = *mana_tag_entry)); mana_tag_entry += 3)
+  for (mana_tag_entry = mana_tags; ((mana_tag_tag = *mana_tag_entry)); mana_tag_entry += 4)
 	{
-	  int16_t key = *(int16_t*)(mana_tag_entry + 1);
-	  if (!(key & 0xff00))
+	  if (mana_tag_entry[3])	// 3-letter combination
 		{
-		  if ((int8_t)needle == (int8_t)key)
-			break;
+		  if (needle[0] == mana_tag_entry[1]
+			  && needle[1] == mana_tag_entry[2]
+			  && needle[2] == mana_tag_entry[3])
+			{
+			  p += 3;
+			  break;
+			}
 		}
-	  else if (needle == key)
+	  else if (mana_tag_entry[2])	// 2-letter combination
 		{
-		  p = p + 1;
-		  break;
+		  if (needle[0] == mana_tag_entry[1]
+			  && needle[1] == mana_tag_entry[2])
+			{
+			  p += 2;
+			  break;
+			}
+		}
+	  else	// 1-letter code
+		{
+		  if (needle[0] == mana_tag_entry[1])
+			{
+			  p += 1;
+			  break;
+			}
 		}
 	}
-
-  if (mana_tag_tag)
-	++p;
 
   *src_string = p;
 
@@ -308,12 +360,16 @@ draw_mana_text(HDC hdc, const RECT* dest_rect, const char* str, int drawflag, in
   /* now a very crude hack to draw proper symbols on a fullcard as GDI+ does not support GDI's map mode and I don't
    * want to mess with transformation matrixes atm -Mok */
 
-  int sym_ext_wid, sym_wid, sym_hgt;
+  int sym_ext_wid, sym_ext_wid_phy, sym_wid, sym_wid_phy, sym_hgt, sym_hgt_phy;
   {
 	if (drawflag & 4)
 	  sym_hgt = metrics.tmHeight - metrics.tmInternalLeading;
 	else
 	  sym_hgt = (int64_t)(font_line_hgt) * 75 / 100;
+
+	int phy_size = configs[CFG_BASE].hybrid_size;
+
+	sym_hgt_phy = RESCALE(sym_hgt, phy_size);
 
 	if (drawflag & 8)
 	  {
@@ -350,9 +406,12 @@ draw_mana_text(HDC hdc, const RECT* dest_rect, const char* str, int drawflag, in
 		sym_wid = (int64_t)w * 75 / 100;
 	  }
 
+	sym_wid_phy = RESCALE(sym_wid, phy_size);
+
 	int spacing = (drawflag & 16) ? 31 : 34;
 
 	sym_ext_wid = (int64_t)sym_wid * spacing / 30;	// canonically, w*.75 => w*.85
+	sym_ext_wid_phy = sym_wid_phy + (sym_ext_wid - sym_wid);
   }
 
   IntersectClipRect(hdc, dest_rect->left, dest_rect->top, dest_rect->right + 1, dest_rect->bottom);
@@ -464,6 +523,7 @@ draw_mana_text(HDC hdc, const RECT* dest_rect, const char* str, int drawflag, in
 
 	  {
 		int buf_len = 0;
+		int tot_wid = 0;
 		{
 		  char* p = buf;
 		  int tag;
@@ -471,12 +531,16 @@ draw_mana_text(HDC hdc, const RECT* dest_rect, const char* str, int drawflag, in
 		  while ((tag = convert_initial_mana_tag(&str)))
 			{
 			  *p++ = tag;
+			  if (IS_RESCALE(tag))
+				tot_wid += sym_ext_wid_phy;
+			  else
+				tot_wid += sym_ext_wid;
 			  ++buf_len;
 			}
 		}
 		if (buf_len)
 		  {
-			if (sym_wid * buf_len + posx > dest_rect->right)	// symbols fit into current line?
+			if (tot_wid + posx > dest_rect->right)	// symbols fit into current line?
 			  {
 				// nope
 				int w = posx - dest_rect->left;
@@ -489,12 +553,26 @@ draw_mana_text(HDC hdc, const RECT* dest_rect, const char* str, int drawflag, in
 			char* p = buf;
 			for (; buf_len; --buf_len)
 			  {
-				if (drawflag & 1)	// otherwise, calculating size or drawing shadow, so no symbols needed
-				  draw_mana_symbol(hdc, *p++,
-								   posx + (sym_ext_wid - sym_wid) / 2,
-								   posy + font_line_leading + ((font_line_hgt - font_line_leading) - sym_hgt) / 2,
-								   sym_wid, sym_hgt);
-				posx += sym_ext_wid;
+				if (IS_RESCALE(*p))
+				  {
+					if (drawflag & 1)	// otherwise, calculating size or drawing shadow, so no symbols needed
+					  draw_mana_symbol(hdc, *p++,
+									   posx + (sym_ext_wid_phy - sym_wid_phy) / 2,
+									   (posy + font_line_leading
+										+ ((font_line_hgt - font_line_leading) - sym_hgt_phy) / 2),
+									   sym_wid_phy, sym_hgt_phy, 0, NULL);
+					posx += sym_ext_wid_phy;
+				  }
+				else
+				  {
+					if (drawflag & 1)	// otherwise, calculating size or drawing shadow, so no symbols needed
+					  draw_mana_symbol(hdc, *p++,
+									   posx + (sym_ext_wid - sym_wid) / 2,
+									   (posy + font_line_leading
+										+ ((font_line_hgt - font_line_leading) - sym_hgt) / 2),
+									   sym_wid, sym_hgt, 0, NULL);
+					posx += sym_ext_wid;
+				  }
 			  }
 
 			if (*str == '.' || *str == ':' || *str == ',')
@@ -525,6 +603,13 @@ draw_mana_text(HDC hdc, const RECT* dest_rect, const char* str, int drawflag, in
 				if (str[1] == '|')
 				  {
 					str += 2;
+					*p++ = '|';
+					++buf_len;
+					continue;
+				  }
+				else if (str[1] == ' ')
+				  {
+					str += 1;
 					*p++ = '|';
 					++buf_len;
 					continue;

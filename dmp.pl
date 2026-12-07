@@ -21,13 +21,13 @@ if (scalar @ARGV == 0)
     unshift @ARGV, "dump.dmp";
   }
 
-my $dim = "[1;30m";
-my $yellow = "[0;33m";
-my $byellow = "[1;33m";
-my $blue = "[0;34m";
-my $bblue = "[1;34m";
-my $cyan = "[0;36m";
-my $norm = "[m";
+my $dim = "\e[1;30m";
+my $yellow = "\e[0;33m";
+my $byellow = "\e[1;33m";
+my $blue = "\e[0;34m";
+my $bblue = "\e[1;34m";
+my $cyan = "\e[0;36m";
+my $norm = "\e[m";
 
 my @addr;
 open(my $exe, '<', "src/Magic-trace.c") or die "open src/Magic-trace: $!";

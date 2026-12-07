@@ -1,11 +1,13 @@
 #include "manalink.h"
 #include "CardArtLib.h"
 
-#define BOOST_FILESYSTEM_VERSION 3
-#include <boost/filesystem.hpp>
+#include <stdio.h>
+#include <dirent.h>
+#include <sys/stat.h>
+
+#define CARDART_DIR "./CardArtManalink"
 
 namespace gdi = Gdiplus;
-namespace fs = boost::filesystem;
 
 static std::unordered_map<std::string, std::unique_ptr<gdi::Image>> *cache;
 static char** idToName;
@@ -131,15 +133,33 @@ static void count_images(void)
 		card_ptrs[i].num_pics = 1;	// Always assume at least one image; it would have been corrected to 1 if initially set to 0 anyway
 	}
 
-	for (fs::directory_iterator dirit(fs::path("./CardArtManalink")), end; dirit != end; ++dirit){
+#ifndef NO_BOOST
+	for (fs::directory_iterator dirit(fs::path(CARDART_DIR)), end; dirit != end; ++dirit){
 		try {
 			if (!is_regular_file(dirit->status()))
 				continue;
 
 			std::string filename = dirit->path().filename().string();
+#  if 0
+		}}	// solely to unconfuse editor auto-indentation
+#  endif
+#else
+	DIR* dir = opendir(CARDART_DIR);
+	if (dir){
+		while (struct dirent* entry = readdir(dir)){
+			std::string filename = entry->d_name;
+			std::string pathname = std::string(CARDART_DIR) + '/' + filename;
 
-			/* boost::regex would be more concise, but this is about 10% faster when not disk-bound, and more importantly, doesn't bloat the dll file size.
-			 * boost::filesystem already increases it from 328k to 1040k; adding boost::regex ballooned it to 1540k. */
+			struct stat stats;
+			if (stat(pathname.c_str(), &stats) != 0)
+				continue;
+			if ((stats.st_mode & S_IFMT) != S_IFREG)
+				continue;
+#endif
+
+			/* boost::regex would be more concise, but this is about 10% faster when not disk-bound, and more
+			 * importantly, doesn't bloat the dll file size.  boost::filesystem already increases it from 328k to
+			 * 1040k; adding boost::regex ballooned it to 1540k. */
 			char cardname[200];
 			const char* name = filename.c_str();
 			unsigned int num = 0;
@@ -169,8 +189,16 @@ static void count_images(void)
 			++num;	// "Grizzly Bears (3).jpg" is actually the fourth image
 			if (card_ptrs[csvid].num_pics < num)
 				card_ptrs[csvid].num_pics = num;
-		} catch (...) {}	// can't read dir, file stopped existing between iteration and status, etc. - we don't care, just skip it.
+		}
+
+#ifndef NO_BOOST
+		catch (...) {}	// can't read dir, file stopped existing between iteration and status, etc. - we don't care, just skip it.
+#endif
 	}
+#ifdef NO_BOOST
+	if (dir)
+		closedir(dir);
+#endif
 }
 
 void Cardartlib_initialize_for_shandalar(card_data_t* real_cards_data, card_ptr_t* real_cards_ptr)
@@ -202,7 +230,7 @@ int LoadBigArt(int id, int version, LONG width, int height) {
 		}
 		std::unique_ptr<wchar_t[]> wPath = stringToWChar(path);
 		std::unique_ptr<gdi::Image> tmpSurface(new gdi::Image(wPath.get()));
-		(*cache)[path] = move(tmpSurface);
+		(*cache)[path] = std::move(tmpSurface);
 	}
 	LeaveCriticalSection(&crit);
 	return 1; // 1 if the art is available
@@ -284,6 +312,16 @@ int DrawBigArt(HDC hdc, const RECT* rect, int id, int version) {
 
 int DrawSmallArt(HDC hdc, const RECT* rect, int id, int version) {
 	return DrawBigArt(hdc, rect, id, version);
+}
+
+int ArtIsPortrait(int id, int version) {
+	if (!LoadBigArt(id, version, 0, 0))
+		return 0;
+
+	std::string path = idToNameFun(id, version);
+	gdi::Image* img = (*cache)[path].get();
+	UINT hgt = img->GetHeight();
+	return hgt > img->GetWidth() ? static_cast<int>(hgt) : 0;
 }
 
 static void init() {

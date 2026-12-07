@@ -9,4 +9,5 @@ EXPORTS
   IsSmallArtIn
   LoadBigArt
   LoadSmallArt
+  ArtIsPortrait
   ReloadSmallArtIfWrongSize

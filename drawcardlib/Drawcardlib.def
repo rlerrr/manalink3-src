@@ -17,3 +17,7 @@ get_special_counter_rect
 get_frame_type
 get_border_color
 get_watermarks
+get_config_data
+blt_expansion_symbol
+DrawSmallCardEx
+DrawFullCardEx

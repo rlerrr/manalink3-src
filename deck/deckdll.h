@@ -57,7 +57,7 @@ extern "C"
   DLLIMPORT HANDLE LoadImage(const char*, HPALETTE, int, int);
   // from Drawcardlib.dll
   DLLIMPORT int DrawFullCard(HDC hdc, const RECT* rect, const card_ptr_t* cp, int version, int big_art_style, int expand_text_box, const char* illus);
-  DLLIMPORT int DrawSmallCard(HDC hdc, const RECT* card_rect, const card_ptr_t* cp, int version, int mode, int player, int card);
+  DLLIMPORT int DrawSmallCard(HDC hdc, const RECT* card_rect, const card_ptr_t* cp, int version, int mode);
 };
 
 void fatal(const char* fmt, ...) __attribute__((format(printf, 1, 2)));

@@ -1,13 +1,36 @@
-# -*- makefile -*-
+# -*- makefile-gmake -*-
 
 # Targets
+
+OUTPUT_DLL_TO_DBG=$(OUTPUT:.dll=.dbg)
+OUTPUT_EXEDLL_TO_DBG=$(OUTPUT_DLL_TO_DBG:.exe=.dbg)
+
+ifeq "$(strip $(OUTPUT_EXEDLL_TO_DBG))" "$(strip $(OUTPUT))"
+NO_DBG=1
+endif
+ifdef NO_STRIP
+NO_DBG=1
+endif
 
 all: $(OUTPUT)
 
 %.dll: %.def $(ALLOBJFILES) $(LOCAL_LIBFILES)
-	$(CXX) $(LFLAGS) -o $@ $(ALLOBJFILES) $< -L. $(LIBFLAGS) $(LOCAL_LIBFLAGS)
+	$(LINK) $(LDLLFLAGS) -o $@ $(ALLOBJFILES) $< -L. $(LIBFLAGS) $(LOCAL_LIBFLAGS)
+ifndef NO_DBG
 	$(OBJCOPY) --only-keep-debug $@ $(patsubst %.dll,%.dbg,$@)
+endif
+ifndef NO_STRIP
 	$(OBJCOPY) --strip-debug $@
+endif
+
+%.exe: $(ALLOBJFILES) $(LOCAL_LIBFILES)
+	$(LINK) $(LFLAGS) -o $@ $(ALLOBJFILES) -L. $(LIBFLAGS) $(LOCAL_LIBFLAGS)
+ifndef NO_DBG
+	$(OBJCOPY) --only-keep-debug $@ $(patsubst %.exe,%.dbg,$@)
+endif
+ifndef NO_STRIP
+	$(OBJCOPY) --strip-debug $@
+endif
 
 lib%.a: %.def
 	$(DLLTOOL) -k -d $< -l $@
@@ -18,15 +41,108 @@ $(OBJDIR)%.ao: %.asm
 $(OBJDIR)%.o: %.c $(BASEDIR)/manalink.h $(BASEDIR)/defs.h $(BASEDIR)/subtypes.h $(BASEDIR)/card_id.h $(HFILES)
 	$(CC) $(CFLAGS) -c -o $@ $<
 
+ifndef NO_DEFAULT_OBJ_RULE
 $(OBJDIR)%.obj: %.cpp $(BASEDIR)/manalink.h $(BASEDIR)/defs.h $(BASEDIR)/subtypes.h $(BASEDIR)/card_id.h $(HFILES)
 	$(CXX) $(CXXFLAGS) -c -o $@ $<
+endif
 
-OUTPUT_DLL_TO_DBG=$(OUTPUT:.dll=.dbg)
-OUTPUT_EXEDLL_TO_DBG=$(OUTPUT_DLL_TO_DBG:.exe=.dbg)
+$(OBJDIR)%.resobj: %.rc $(BASEDIR)/manalink.h $(BASEDIR)/defs.h $(BASEDIR)/subtypes.h $(BASEDIR)/card_id.h $(HFILES)
+	$(WINDRES) --input=$< --output=$@ --output-format=coff
 
 clean::
-	-$(RM) $(WILDOBJFILES) $(OUTPUT) $(OUTPUT_EXEDLL_TO_DBG) $(LOCAL_LIBFILES)
+	-$(RM) *~ $(WILDOBJFILES) $(OUTPUT) $(OUTPUT_EXEDLL_TO_DBG) $(LOCAL_LIBFILES)
 
-.PHONY: all clean
+#################
+# Install rules #
+#################
+# In most cases, build $(OUTPUT) and $(OUTPUT_EXEDLL_TO_DBG) and copy them
+# into $(INSTALLDIR)/.
+#
+# If $(OUTPUT_EXEDLL_TO_DBG) is the same as $(OUTPUT) - that is, if $(OUTPUT)
+# doesn't end with either .exe or .dll - then just install $(OUTPUT) (once).
+#
+# If INSTALLDIR is . (or undefined), then "make install" just acts like
+# "make all" - typically, it builds $(OUTPUT), and probably builds
+# $(OUTPUT_EXEDLL_TO_DBG) as a byproduct.
+#
+# If $(INSTALLDIR2) is defined, then also copy $(OUTPUT) and (if it would have
+# been installed) $(OUTPUT_EXEDLL_TO_DBG) into $(INSTALLDIR2)/.  No checking
+# is done to ensure $(INSTALLDIR) != $(INSTALLDIR2), or that $(INSTALLDIR2)
+# != ".".
+
+INSTALLDIR ?= .
+
+# If INSTALLDIR is . (or undefined), then "make install" just builds $(OUTPUT).
+ifeq "$(strip $(INSTALLDIR))" "."
+install:: all
+else
+install:: $(INSTALLDIR)/$(OUTPUT)
+
+$(INSTALLDIR)/$(OUTPUT): $(OUTPUT)
+	$(CP) -f $(OUTPUT) $(INSTALLDIR)/
+
+  ifndef NO_DBG
+install:: $(INSTALLDIR)/$(OUTPUT_EXEDLL_TO_DBG)
+
+$(INSTALLDIR)/$(OUTPUT_EXEDLL_TO_DBG): $(OUTPUT)
+	$(CP) -f $(OUTPUT_EXEDLL_TO_DBG) $(INSTALLDIR)/
+  endif
+endif
+
+ifdef INSTALLDIR2
+install:: $(INSTALLDIR2)/$(OUTPUT)
+
+$(INSTALLDIR2)/$(OUTPUT): $(OUTPUT)
+	$(CP) -f $(OUTPUT) $(INSTALLDIR2)/
+  ifndef NO_DBG
+install:: $(INSTALLDIR2)/$(OUTPUT_EXEDLL_TO_DBG)
+
+$(INSTALLDIR2)/$(OUTPUT_EXEDLL_TO_DBG): $(OUTPUT)
+	$(CP) -f $(OUTPUT_EXEDLL_TO_DBG) $(INSTALLDIR2)/
+  endif
+endif
+
+world: $(PROJECTS)
+
+$(PROJECTS):
+	$(MAKE) -C $@
+
+CLEAN_PROJECTS=$(PROJECTS:%=clean-%)
+
+clean-world: $(CLEAN_PROJECTS)
+
+$(CLEAN_PROJECTS):
+	$(MAKE) -C $(@:clean-%=%) clean
+
+INSTALL_PROJECTS=$(PROJECTS:%=install-%)
+
+install-world: $(INSTALL_PROJECTS)
+
+$(INSTALL_PROJECTS):
+	$(MAKE) -C $(@:install-%=%) install
+
+$(PROJECTS_CLEAN):
+	$(MAKE) -C $(patsubst %_clean,%,$@) clean
+
+data:
+	$(MAKE) -C $(BASEDIR)/../magic_updater install
+ifneq "$(strip $(INSTALLDIR))" "$(BASEDIR)/.."
+	$(CP) $(BASEDIR)/../Text.res $(INSTALLDIR)
+	$(CP) $(BASEDIR)/../Menus.txt $(INSTALLDIR)
+	$(CP) $(BASEDIR)/../prompts.txt $(INSTALLDIR)
+	$(CP) $(BASEDIR)/../watermarks.csv $(INSTALLDIR)
+endif
+ifdef INSTALLDIR2
+	$(CP) $(BASEDIR)/../Text.res $(INSTALLDIR2)
+	$(CP) $(BASEDIR)/../Menus.txt $(INSTALLDIR2)
+	$(CP) $(BASEDIR)/../prompts.txt $(INSTALLDIR2)
+	$(CP) $(BASEDIR)/../watermarks.csv $(INSTALLDIR2)
+endif
+	git checkout $(BASEDIR)/../Magic.exe
+
+.PHONY: all clean data install
+.PHONY: world $(PROJECTS)
+.PHONY: clean-world $(CLEAN_PROJECTS)
+.PHONY: install-world $(INSTALL_PROJECTS)
 
 .PRECIOUS: $(ALLOBJFILES) $(LOCAL_LIBFILES)

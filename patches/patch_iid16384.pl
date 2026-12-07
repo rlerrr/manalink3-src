@@ -7,6 +7,7 @@
 
 use strict;
 use warnings;
+use lib '.';
 use Manalink::Patch;
 
 ###########################

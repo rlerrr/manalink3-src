@@ -2,6 +2,10 @@
 // DeckDll: standalone and integrated deckbuilder.
 // deckdll.c: primary interface to Magic.exe/Shandalar.exe
 
+#include <algorithm>
+#include <utility>
+#include <vector>
+
 #ifdef USE_STD_MAP_AND_STRING	// generally unset, since it triples(!) the size of our build artifact
 #include <map>
 #include <string>
@@ -387,9 +391,14 @@ enum SoundFn
 #define CUECARD_FONT_INDEX	0
 
 #define MAX_GLOBAL_CARDSOWNED_SIZE	5000
+
+#define MAX_CARDS_BASIC			5000
 //]]]
 
 //[[[ globals and constants
+typedef std::pair<const char*, csvid_t> StrCsvid;
+std::vector<StrCsvid> global_strcsvids;
+
 static int global_cardsowned_size = 500;
 
 static HINSTANCE global_hinstance = NULL;
@@ -431,7 +440,8 @@ static GlobalDeckEntry global_deck[2 * MAX_GLOBAL_CARDSOWNED_SIZE];
 static int global_deck_num_cards = 0;
 static int global_deck_num_entries = 0;
 
-static DeckEntry global_edited_deck[300];
+#define GLOBAL_EDITED_DECK_SIZE	300
+static DeckEntry global_edited_deck[GLOBAL_EDITED_DECK_SIZE];
 static int global_edited_deck_num_entries = 0;
 
 static DeckEntry global_excessive_cards[201];
@@ -590,15 +600,19 @@ static int global_filter_toughness_value = 0;
 static FilterRarities global_filter_rarity = FR_0;
 
 #define CREATURE_LIST_SIZE	10
-// 1 bit per creature type, so 10 means a maximum of 320.  The highest used is currently 0xEA, for SUBTYPE_MOLE.
+// 1 bit per creature type, so 10 means a maximum of 320 (0x140).  The current highest is 0x111, SUBTYPE_TIEFLING.
 STATIC_ASSERT((CREATURE_LIST_SIZE * 32) > SUBTYPE_MAX_USED_CREATURE_SUBTYPE, Too_Many_Creature_Types);
 static uint32_t global_filter_creature_list[CREATURE_LIST_SIZE] = {0};
 
 #define EXPANSION_LIST_SIZE	8
-// 1 bit per expansion, so 8 means a maximum of 256.  We currently have 159, including 8 "Format" expansions at the start and 8 "Future Expansion" at the end.
+/* 1 bit per expansion, so 8 means a maximum of 256.  We currently have 159, including 8 "Format" expansions at the
+ * start and 8 "Future Expansion" at the end. */
 static uint32_t global_filter_expansion_list[EXPANSION_LIST_SIZE] = {0};
+#if ((EXPANSION_LAST + 8) >= EXPANSION_LIST_SIZE * 32)
+#  error "EXPANSION_LAST + 8 exceeds available bits in global_filter_expansion_list[]: increase EXPANSION_LIST_SIZE"
+#endif
 
-// And for both, they're limited by constants in dlgproc_FilterSubtype() to 320 entries.
+// And for both, they're limited by constants in dlgproc_FilterSubtype() to 320 entries.  Increase here if needed.
 #define MAX_FILTER_SUBTYPE_SIZE	320
 #if ((CREATURE_LIST_SIZE * 32) > MAX_FILTER_SUBTYPE_SIZE)
 #  error "sizeof global_filter_creature_list > MAX_FILTER_SUBTYPE_SIZE"
@@ -682,11 +696,12 @@ const Restriction restrictions[] =
     {CARD_ID_DEMONIC_CONSULTATION,	Restriction::RST_RESTRICTED},
     {CARD_ID_DEMONIC_TUTOR,		Restriction::RST_RESTRICTED},
     {CARD_ID_DIG_THROUGH_TIME,		Restriction::RST_RESTRICTED},
-    {CARD_ID_FASTBOND,			Restriction::RST_RESTRICTED},
     {CARD_ID_FLASH,			Restriction::RST_RESTRICTED},
     {CARD_ID_GITAXIAN_PROBE,		Restriction::RST_RESTRICTED},
+    {CARD_ID_GOLGARI_GRAVE_TROLL,	Restriction::RST_RESTRICTED},
     {CARD_ID_GUSH,			Restriction::RST_RESTRICTED},
     {CARD_ID_IMPERIAL_SEAL,		Restriction::RST_RESTRICTED},
+    {CARD_ID_KARN_THE_GREAT_CREATOR,	Restriction::RST_RESTRICTED},
     {CARD_ID_LIBRARY_OF_ALEXANDRIA,	Restriction::RST_RESTRICTED},
     {CARD_ID_LIONS_EYE_DIAMOND,		Restriction::RST_RESTRICTED},
     {CARD_ID_LODESTONE_GOLEM,		Restriction::RST_RESTRICTED},
@@ -694,14 +709,18 @@ const Restriction restrictions[] =
     {CARD_ID_MANA_CRYPT,		Restriction::RST_RESTRICTED},
     {CARD_ID_MANA_VAULT,		Restriction::RST_RESTRICTED},
     {CARD_ID_MEMORY_JAR,		Restriction::RST_RESTRICTED},
+    {CARD_ID_MENTAL_MISSTEP,		Restriction::RST_RESTRICTED},
     {CARD_ID_MERCHANT_SCROLL,		Restriction::RST_RESTRICTED},
     {CARD_ID_MINDS_DESIRE,		Restriction::RST_RESTRICTED},
+    {CARD_ID_MONASTERY_MENTOR,		Restriction::RST_RESTRICTED},
     {CARD_ID_MOX_EMERALD,		Restriction::RST_RESTRICTED},
     {CARD_ID_MOX_JET,			Restriction::RST_RESTRICTED},
     {CARD_ID_MOX_PEARL,			Restriction::RST_RESTRICTED},
     {CARD_ID_MOX_RUBY,			Restriction::RST_RESTRICTED},
     {CARD_ID_MOX_SAPPHIRE,		Restriction::RST_RESTRICTED},
+    {CARD_ID_MYSTIC_FORGE,		Restriction::RST_RESTRICTED},
     {CARD_ID_MYSTICAL_TUTOR,		Restriction::RST_RESTRICTED},
+    {CARD_ID_NARSET_PARTER_OF_VEILS,	Restriction::RST_RESTRICTED},
     {CARD_ID_NECROPOTENCE,		Restriction::RST_RESTRICTED},
     {CARD_ID_ONCE_MORE_WITH_FEELING,	Restriction::RST_RESTRICTED},	// per its card text
     {CARD_ID_PONDER,			Restriction::RST_RESTRICTED},
@@ -721,8 +740,15 @@ const Restriction restrictions[] =
     {CARD_ID_YAWGMOTHS_WILL,		Restriction::RST_RESTRICTED},
 
     {CARD_ID_CHAOS_ORB,			Restriction::RST_BANNED},
+    {CARD_ID_CLEANSE,			Restriction::RST_BANNED},
+    {CARD_ID_CRUSADE,			Restriction::RST_BANNED},
     {CARD_ID_FALLING_STAR,		Restriction::RST_BANNED},
+    {CARD_ID_IMPRISON,			Restriction::RST_BANNED},
+    {CARD_ID_INVOKE_PREJUDICE,		Restriction::RST_BANNED},
+    {CARD_ID_JIHAD,			Restriction::RST_BANNED},
+    {CARD_ID_PRADESH_GYPSIES,		Restriction::RST_BANNED},
     {CARD_ID_SHAHRAZAD,			Restriction::RST_BANNED},
+    {CARD_ID_STONE_THROWING_DEVILS,	Restriction::RST_BANNED},
 
     {CARD_ID_CONSPIRACY_ADRIANAS_VALOR,			Restriction::RST_BANNED},
     {CARD_ID_CONSPIRACY_ADVANTAGEOUS_PROCLAMATION,	Restriction::RST_BANNED},
@@ -788,6 +814,7 @@ const Restriction restrictions[] =
 #define RECT_HEIGHT(which) ((which).bottom - (which).top)
 
 static bool check_filters(csvid_t csvid);
+static void config_sorting(int sort_special_first);
 
 LRESULT CALLBACK wndproc_CardClass(HWND, UINT, WPARAM, LPARAM);
 LRESULT CALLBACK wndproc_CardListFilterClass(HWND, UINT, WPARAM, LPARAM);
@@ -1127,7 +1154,14 @@ read_db_guts(void)
 				  cp->mana_cost_text, p[0], p[1], p[2], cols);
 			  cp->hybrid_type = hy;
 			}
-		      else if (cp->hybrid_type != hy)
+		      else if (cp->hybrid_type != hy
+			       // None of these are implemented, so don't fatal out
+			       && cp->id != CARD_ID_EVIL_BOROS_CHARM
+			       && cp->id != CARD_ID_EVELYN_THE_COVETOUS
+			       && cp->id != CARD_ID_JINNIE_FAY_JETMIRS_SECOND
+			       && cp->id != CARD_ID_OGNIS_THE_DRAGONS_LASH
+			       && cp->id != CARD_ID_RIGO_STREETWISE_MENTOR
+			       && cp->id != CARD_ID_TOLUZ_CLEVER_CONDUCTOR)
 			fatal("%s: mixed hybrid mana cost (\"%s\"->\"%c%c%c\", 0x%x, previously 0x%x)", cp->full_name,
 			      cp->mana_cost_text, p[0], p[1], p[2], hy, cp->hybrid_type);
 
@@ -1242,8 +1276,10 @@ make_orig_rarities(void)
       else if (ex & 0x800)
 	rs = SET_UNLIMITED;
       else if ((ex & 0x40)
-	       || ((ex == 0 || (ex & 0x1000)) && global_cfg_view_all)
-	       || (ex == 0 && cp->full_name[0] == '*'))
+	       || ((ex == 0	// Game format: Archenemy, Draft, EDH, Planechase, Random Singleton, SPAT, Handicap
+		    || (ex & 0x1000))	// Vanguards, Conspiracies, Planes, Phenomena
+		   && (global_cfg_view_all
+		       || cp->full_name[0] == '*')))
 	rs = SET_8TH_EDITION;
       else if (ex & 0x10)
 	rs = SET_FALLEN_EMPIRES;
@@ -1314,6 +1350,8 @@ read_manalink_ini(void)
   global_cfg_no_frame = config_get_int(0, "NoFrame");
   global_cfg_expand_text = config_get_int(0, "ExpandTextOnBigCard");
   global_cfg_read_by_name = config_get_int(0, "ReadByName");
+  int sort_special_first = config_get_int(0, "SortSpecialFirst");
+  config_sorting(sort_special_first);
   global_cfg_view_all = config_get_int(0, "ViewAll");
   config_get_str(MAX_NAMELEN, "Name", "User", global_cfg_player_name);
   config_get_str(MAX_NAMELEN, "Email", "User E-Mail", global_cfg_email);
@@ -1777,9 +1815,9 @@ DeckBuilderMain(HWND parent_hwnd, int db_flags_1, int db_flags_2)
   SetCurrentDirectory(global_base_directory);
 
 #define GET_IMPORT(proc_name)	(GetProcAddress(GetModuleHandle(NULL), proc_name))
-  CardIDFromType = (Int_fn_int)GET_IMPORT("CardIDFromType");
-  SellPrice = (Int_fn_int)GET_IMPORT("SellPrice");
-  CardTypeFromID = (Int_fn_int)GET_IMPORT("CardTypeFromID");
+  CardIDFromType = (Int_fn_int)(void*)GET_IMPORT("CardIDFromType");
+  SellPrice = (Int_fn_int)(void*)GET_IMPORT("SellPrice");
+  CardTypeFromID = (Int_fn_int)(void*)GET_IMPORT("CardTypeFromID");
   if (!global_external_deck)
     global_external_deck = (int*)GET_IMPORT("deck");
   Gold = (int*)GET_IMPORT("Gold");
@@ -1862,7 +1900,8 @@ DeckBuilderMain(HWND parent_hwnd, int db_flags_1, int db_flags_2)
     }
 
   global_main_hwnd = CreateWindowEx(0, "MainClass", "Deck Builder",
-				    WS_POPUP | WS_VISIBLE | (global_cfg_no_frame ? 0 : WS_THICKFRAME),
+				    (WS_CLIPCHILDREN | WS_POPUP | WS_VISIBLE
+				     | (global_cfg_no_frame ? 0 : WS_THICKFRAME)),
 				    r.left, r.top, global_main_window_width, global_main_window_height,
 				    parent_hwnd,
 				    0,
@@ -2290,6 +2329,7 @@ dlgproc_DeckInfo(HWND hdlg, UINT msg, WPARAM wparam, LPARAM lparam)
 	    if (strcmp(buf, global_deckname))
 	      {
 		global_deck_was_edited = global_deckname_set = true;
+		buf[31] = '\0';
 		strcpy(global_deckname, buf);
 	      }
 
@@ -2620,31 +2660,54 @@ dlgproc_EmptyDeck(HWND hdlg, UINT msg, WPARAM wparam, LPARAM lparam)
 }
 
 static bool
-check_empty_shandalar(void)
+check_empty_shandalar(int* size_adjustment)
 {
+  *size_adjustment = 0;
+
   if (!(global_db_flags_1 & DBFlags1::SHANDALAR))
     return true;
+
+  bool any_ok = false;
 
   for (int i = 0; i < global_edited_deck_num_entries; ++i)
     {
       csvid_t csvid = global_edited_deck[i].DeckEntry_csvid;
 
       // This mirrors shandalar/ante.cpp:is_anteable()
-      // All are guaranteed to be first except scheme; if scheme isn't first, ongoing will be
       switch (cards_ptr[csvid.raw].types[0])
 	{
-	  case SUBTYPE_BASIC:
+	  // These are guaranteed to be first except scheme; if scheme isn't first, ongoing will be
 	  case SUBTYPE_PLANE:
 	  case SUBTYPE_PHENOMENON:
 	  case SUBTYPE_ONGOING:
 	  case SUBTYPE_SCHEME:
 	  case SUBTYPE_VANGUARD:
+	  case SUBTYPE_CONSPIRACY:
+	    *size_adjustment += global_edited_deck[i].DeckEntry_Amount;
+	    // Conspiracy card Advantageous Proclamation changes minimum deck size
+	    if (csvid.raw == CARD_ID_CONSPIRACY_ADVANTAGEOUS_PROCLAMATION)
+	      *size_adjustment -= 5;
 	    break;
 
+	    // Basic lands count toward deck size, but aren't anteable
+	  case SUBTYPE_BASIC:
+	    break;
+
+	    // Contraptions are anteable, but don't count toward deck size
+	  case TYPE_ARTIFACT:
+	    if (cards_ptr[csvid.raw].types[1] == SUBTYPE_CONTRAPTION)	// guaranteed second, after artifact
+	      *size_adjustment += global_edited_deck[i].DeckEntry_Amount;
+	    // intentionally fall through
+
 	  default:
-	    return true;
+	    if (global_edited_deck[i].DeckEntry_Amount > 0)
+	      any_ok = true;
+	    break;
 	}
     }
+
+  if (any_ok)
+    return true;
 
   // Nothing anteable in deck - show warning
   switch (DialogBoxParam(global_hinstance, MAKEINTRESOURCE(RES_DIALOG_EMPTY_DECK), global_main_hwnd,
@@ -2663,7 +2726,7 @@ check_empty_shandalar(void)
 }
 
 static bool
-check_too_few_shandalar(void)
+check_too_few_shandalar(int size_adjustment)
 {
   if (!(global_db_flags_1 & DBFlags1::SHANDALAR))
     return true;
@@ -2672,13 +2735,14 @@ check_too_few_shandalar(void)
     return true;
 
   int mindecksize = global_min_deck_size_fn();
+  int in_main_deck = global_deck_num_cards - size_adjustment;
 
-  if (global_deck_num_cards >= mindecksize)
+  if (in_main_deck >= mindecksize)
     return true;
 
   // Not enough cards in deck - show warning
   switch (DialogBoxParam(global_hinstance, MAKEINTRESOURCE(RES_DIALOG_EMPTY_DECK), global_main_hwnd,
-			 dlgproc_EmptyDeck, mindecksize - global_deck_num_cards))
+			 dlgproc_EmptyDeck, mindecksize - in_main_deck))
     {
       case 1:
 	return true;
@@ -3089,9 +3153,18 @@ check_ante(csvid_t csvid)
   return check_restriction_impl(csvid, Restriction::RST_ANTE);
 }
 
-static bool
-check_basic(csvid_t csvid)
+static int
+bespoke_limit(csvid_t csvid)
 {
+  // Everything that calls this assumes none of these are also in check_unset_duplicate().
+
+  // Contraptions and restrictions are checked separately.
+
+  // check_card_count() and some other places assume that "4" means "no specific rules text".
+
+  // Anything that's not exactly 4 isn't affected by WORLDMAGIC_TOME_OF_ENLIGHTENMENT or deck size; it's set to
+  // always be exactly that number.  Right now Seven Dwarves is the only card affected.
+
   switch (csvid.raw)
     {
       case CARD_ID_SWAMP:
@@ -3105,16 +3178,21 @@ check_basic(csvid_t csvid)
       case CARD_ID_SNOW_COVERED_MOUNTAIN:
       case CARD_ID_SNOW_COVERED_PLAINS:
       case CARD_ID_WASTES:
+      case CARD_ID_BARRYS_LAND:
 
 	// not basic lands, but still basic
+      case CARD_ID_DRAGONS_APPROACH:
       case CARD_ID_PERSISTENT_PETITIONERS:
       case CARD_ID_RAT_COLONY:
       case CARD_ID_RELENTLESS_RATS:
       case CARD_ID_SHADOWBORN_APOSTLE:
-	return true;
+	return MAX_CARDS_BASIC;
+
+      case CARD_ID_SEVEN_DWARVES:
+	return 7;
 
       default:
-	return false;
+	return 4;
     }
 }
 
@@ -3126,6 +3204,8 @@ check_basic(csvid_t csvid)
 static int
 check_unset_duplicate(csvid_t csvid)
 {
+  // Assumes nothing here is also in bespoke_limit().
+
   if (csvid.raw < CARD_ID_EVERYTHINGAMAJIG_A
       || csvid.raw > CARD_ID_VERY_CRYPTIC_COMMAND_F)
     return 0;
@@ -3169,16 +3249,22 @@ check_deck_type(void)
 
   bool any_duplicate_nonbasics = false;
   for (int i = 0; i < global_edited_deck_num_entries; ++i)
-    if (!check_basic(global_edited_deck[i].DeckEntry_csvid))
-      {
-	if (global_edited_deck[i].DeckEntry_Amount > 1)
-	  any_duplicate_nonbasics = true;
-	if (check_ante(global_edited_deck[i].DeckEntry_csvid))
-	  rval |= DT_HAS_ANTE;
+    {
+      int lim = bespoke_limit(global_edited_deck[i].DeckEntry_csvid);
+      if (lim < MAX_CARDS_BASIC)
+	{
+	  if (global_edited_deck[i].DeckEntry_Amount > 1
+	      && (lim == 4	// normal card
+		  || global_edited_deck[i].DeckEntry_Amount > lim))	// more than bespoke limit
+	    any_duplicate_nonbasics = true;
 
-	if (int d = check_unset_duplicate(global_edited_deck[i].DeckEntry_csvid))
-	  unset_dups[d - 1] += global_edited_deck[i].DeckEntry_Amount;
-      }
+	  if (check_ante(global_edited_deck[i].DeckEntry_csvid))
+	    rval |= DT_HAS_ANTE;
+
+	  if (int d = check_unset_duplicate(global_edited_deck[i].DeckEntry_csvid))
+	    unset_dups[d - 1] += global_edited_deck[i].DeckEntry_Amount;
+	}
+    }
 
   for (int d = 0; d < 6; ++d)
     if (unset_dups[d] > 1)
@@ -3194,7 +3280,8 @@ check_deck_type(void)
   for (int i = 0; i < global_edited_deck_num_entries; ++i)
     {
       csvid_t csvid = global_edited_deck[i].DeckEntry_csvid;
-      if (check_basic(csvid))
+      int lim = bespoke_limit(csvid);
+      if (lim >= MAX_CARDS_BASIC)
 	continue;
 
       if (check_banned(csvid))
@@ -3205,7 +3292,7 @@ check_deck_type(void)
 
       int num = global_edited_deck[i].DeckEntry_Amount;
       if (num > 1
-	  && (num > 4
+	  && (num > lim
 	      || is_contraption(global_edited_deck[i].DeckEntry_csvid)))
 	{
 	  rval |= DT_UNRESTRICTED;
@@ -3910,6 +3997,102 @@ wndproc_FullCardClass(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
 //]]]
 
 //[[[ SearchClass and dependencies
+/* Translates a cp1252 character to the corresponding lowercase character without an accent.  Nonletters stay
+ * nonletters, and letters (mostly) stay letters.  Ligatures retain case, but are encoded: capital ash (AE) becomes
+ * 198; lowercase ash (ae) becomes 230; and there's others for oe, thorn, and eszet.  This is concerned with card
+ * names, so it misses some potential translations like 153=>TM. */
+/* Two deliberate hacks in here:
+ *   '*' becomes 255 unless SortSpecialFirst is set in Manalink.ini so
+ * Vanguards/Conspiracies/Planes/Phenomena/game-format cards get sorted last.
+ *   '_' becomes '+', so _____ is sorted before +2 Mace (but still after '*' cards). */
+unsigned char lc_unaccent_map[256] =
+{
+  0,   1,   2,   3,   4,   5,   6,   7,   8,   9,   10,  11,  12,  13,  14,  15,
+  16,  17,  18,  19,  20,  21,  22,  23,  24,  25,  26,  27,  28,  29,  30,  31,
+  ' ', '!', '"', '#', '$', '%', '&', '\'','(', ')', '*', '+', ',', '-', '.', '/',
+  '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', ':', ';', '<', '=', '>', '?',
+  '@', 'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l', 'm', 'n', 'o',
+  'p', 'q', 'r', 's', 't', 'u', 'v', 'w', 'x', 'y', 'z', '[', '\\',']', '^', '+',
+  '`', 'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l', 'm', 'n', 'o',
+  'p', 'q', 'r', 's', 't', 'u', 'v', 'w', 'x', 'y', 'z', '{', '|', '}', '~', 127,
+  128, 129, ',', 'f', 132, 133, 134, 135, '^', '%', 's', '<', 140, 141, 'z', 143,
+  144, '\'','\'','"', '"', 149, '-', '-', '~', 153, 's', '>', 156, 157, 'z', 'y',
+  '_', '!', '$', '$', '$', '$', '|', '%', '"', '@', '^', '<', '~', '-', '@', '~',
+  '^', '+', '2', '3', '\'','u', '&', '.', ',', '1', '^', '>', '1', '2', '3', '?',
+  'a', 'a', 'a', 'a', 'a', 'a', 198, 'c', 'e', 'e', 'e', 'e', 'i', 'i', 'i', 'i',
+  'd', 'n', 'o', 'o', 'o', 'o', 'o', '*', 'o', 'u', 'u', 'u', 'u', 'y', 222, 223,
+  'a', 'a', 'a', 'a', 'a', 'a', 230, 'c', 'e', 'e', 'e', 'e', 'i', 'i', 'i', 'i',
+  'd', 'n', 'o', 'o', 'o', 'o', 'o', '/', 'o', 'u', 'u', 'u', 'u', 'y', 254, 'y'
+};
+
+static void
+config_sorting(int sort_special_first)
+{
+  if (sort_special_first)
+    lc_unaccent_map['*'] = '*';
+  else
+    lc_unaccent_map['*'] = 255;
+}
+
+static int
+collate_strs(const char* lhs, const char* rhs, unsigned int chars_of_lhs_to_examine = 0xFFFFFFFF)
+{
+  //const unsigned char* p = (const unsigned char*)(cards_data[*(const iid_t*)lhs].name);
+  //const unsigned char* q = (const unsigned char*)(cards_data[*(const iid_t*)rhs].name);
+  const unsigned char* p = (const unsigned char*)lhs;
+  const unsigned char* q = (const unsigned char*)rhs;
+  unsigned char pnext = 0, qnext = 0;
+
+  for (unsigned int chars_examined = 0; chars_examined < chars_of_lhs_to_examine;)
+    {
+      unsigned char pp, qq;
+
+      if (pnext)
+	{
+	  pp = pnext;
+	  pnext = 0;
+	}
+      else switch (pp = lc_unaccent_map[*p++])
+	     {
+	       case 140:	pp = 'o';	pnext = 'e';	break;	// capital OE
+	       case 156:	pp = 'o';	pnext = 'e';	break;	// lowercase oe
+	       case 198:	pp = 'a';	pnext = 'e';	break;	// capital ash
+	       case 222:	pp = 't';	pnext = 'h';	break;	// capital thorn
+	       case 223:	pp = 's';	pnext = 's';	break;	// eszet
+	       case 230:	pp = 'a';	pnext = 'e';	break;	// lowercase ash
+	       case 254:	pp = 't';	pnext = 'h';	break;	// lowercase thorn
+	     }
+
+      if (qnext)
+	{
+	  qq = qnext;
+	  qnext = 0;
+	}
+      else switch (qq = lc_unaccent_map[*q++])
+	     {
+	       case 140:	qq = 'o';	qnext = 'e';	break;
+	       case 156:	qq = 'o';	qnext = 'e';	break;
+	       case 198:	qq = 'a';	qnext = 'e';	break;
+	       case 222:	qq = 't';	qnext = 'h';	break;
+	       case 223:	qq = 's';	qnext = 's';	break;
+	       case 230:	qq = 'a';	qnext = 'e';	break;
+	       case 254:	qq = 't';	qnext = 'h';	break;
+	     }
+
+      if (pp < qq)
+	return -1;
+      else if (pp > qq)
+	return 1;
+      else if (pp == 0)
+	return 0;
+
+      if (!pnext)
+	++chars_examined;
+    }
+
+  return 0;
+}
+
 static void
 update_scroll_range(void)
 {
@@ -3920,15 +4103,20 @@ update_scroll_range(void)
 }
 
 static void
-filter_cards_in_lists(HWND hwnd_listbox, HWND hwnd_horzlist)
+filter_cards_in_lists(HWND hwnd_listbox, HWND hwnd_horzlist, unsigned int old_idx)
 {
-  int data = SendMessage(hwnd_listbox, LB_GETITEMDATA, SendMessage(hwnd_listbox, LB_GETCURSEL, 0, 0), 0);
+  csvid_t old_csvid{-1};
+  if (old_idx < global_strcsvids.size())
+    old_csvid = global_strcsvids[old_idx].second;
 
   SendMessage(hwnd_listbox, LB_RESETCONTENT, 0, 0);
   SendMessage(hwnd_horzlist, 0x8006, 0, 0);
 
   UpdateWindow(hwnd_listbox);
   UpdateWindow(hwnd_horzlist);
+
+  global_strcsvids.clear();
+  global_strcsvids.reserve(global_available_slots);
 
   int newsel = -1;
   const card_ptr_t* cp = &cards_ptr[0];
@@ -3938,11 +4126,25 @@ filter_cards_in_lists(HWND hwnd_listbox, HWND hwnd_horzlist)
 				 || PathMatchSpec(cp->name, global_search_string)
 				 || PathMatchSpec(cp->rules_text, global_search_string)))
       {
-	int idx = SendMessage(hwnd_listbox, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(cp->full_name));
-	SendMessage(hwnd_listbox, LB_SETITEMDATA, idx, csvid.raw);
-	if (csvid.raw == data)
-	  newsel = idx;
+	const char* name = cp->full_name;
+	while (*name == '"')
+	  ++name;
+	global_strcsvids.emplace_back(name, csvid);
       }
+
+  std::sort(global_strcsvids.begin(), global_strcsvids.end(),
+	    [](const StrCsvid& lhs, const StrCsvid& rhs){ return collate_strs(lhs.first, rhs.first) < 0; });
+
+  int count = global_strcsvids.size();
+  SendMessage(hwnd_listbox, LB_SETCOUNT, count, 0);
+
+  if (old_csvid.ok())
+    for (int i = 0; i < count; ++i)
+      if (global_strcsvids[i].second == old_csvid)
+	{
+	  newsel = i;
+	  break;
+	}
 
   if (newsel == -1)
     newsel = 0;
@@ -3952,11 +4154,12 @@ filter_cards_in_lists(HWND hwnd_listbox, HWND hwnd_horzlist)
   SendMessage(GetParent(hwnd_listbox), WM_COMMAND, MAKELONG(GetDlgCtrlID(hwnd_listbox), 1), reinterpret_cast<LPARAM>(hwnd_listbox));
   UpdateWindow(hwnd_listbox);
 
-  int count = SendMessage(hwnd_listbox, LB_GETCOUNT, 0, 0);
+  SendMessage(hwnd_horzlist, WM_USER, 0, count);
   for (int i = 0; i < count; ++i)
-    SendMessage(hwnd_horzlist, 0x8001, 0, SendMessage(hwnd_listbox, LB_GETITEMDATA, i, 0));
+    SendMessage(hwnd_horzlist, WM_USER + 1, 0, global_strcsvids[i].second.raw);
+  SendMessage(hwnd_horzlist, WM_USER + 2, 0, count);
 
-  SendMessage(hwnd_horzlist, 0x8007, 0, 0);
+  SendMessage(hwnd_horzlist, WM_USER + 4, newsel, 0);
 
   SendMessage(GetParent(hwnd_horzlist), WM_COMMAND, MAKELONG(GetDlgCtrlID(hwnd_horzlist), 1), reinterpret_cast<LPARAM>(hwnd_horzlist));
   update_scroll_range();
@@ -3976,8 +4179,9 @@ make_new_search(HWND hwnd)
   else if (*(p - 1) != '*')
     strcpy(p, "*");
 
+  unsigned int old_idx = SendMessage(global_horzlist_hwnd, WM_USER + 3, 0, 0);	// before 0x8007, which resets it
   SendMessage(global_horzlist_hwnd, 0x8007, 0, 0);
-  filter_cards_in_lists(global_listbox_hwnd, global_horzlist_hwnd);
+  filter_cards_in_lists(global_listbox_hwnd, global_horzlist_hwnd, old_idx);
 }
 
 LRESULT CALLBACK
@@ -4500,6 +4704,10 @@ wndproc_HorzListClass(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
   int last_pic_index, left_pic_index, pics_inline, currsel;
   int* horz_list_addr;
 
+  static std::vector<char> keys_input;	// obviously std::string is more appropriate, but using it bloats our build artifact horribly
+  static bool reset_keys_input = true;
+  static int prev_selected = -1;
+
   switch (msg)
     {
       case WM_PAINT:
@@ -4554,7 +4762,7 @@ wndproc_HorzListClass(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
 	    csvid_t csvid(horz_list_addr[i]);
 	    int amt = count_card_amount_outside_edited_deck(csvid);
 
-	    DrawSmallCard(hdc, &r2, &cards_ptr[csvid.raw], 0, 1, 0, 0);
+	    DrawSmallCard(hdc, &r2, &cards_ptr[csvid.raw], 0, 1);
 	    if (global_draw_manastripes_fn)
 	      global_draw_manastripes_fn(hdc, &r2, -1, -1, csvid, global_smallcard_piclist_width);
 
@@ -4570,6 +4778,7 @@ wndproc_HorzListClass(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
 	return 0;
 
       case WM_CREATE:
+	keys_input.clear();
 	pics_inline = 7;
 
 	GetClientRect(hwnd, &r);
@@ -4649,6 +4858,7 @@ wndproc_HorzListClass(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
 
       case WM_LBUTTONDOWN:
       case WM_LBUTTONDBLCLK:
+	keys_input.clear();
 	if (!(global_db_flags_2 & DBFlags2::ALLOW_EDIT))
 	  return 0;
 
@@ -4678,6 +4888,7 @@ wndproc_HorzListClass(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
 	return 0;
 
       case WM_RBUTTONDOWN:
+	keys_input.clear();
 	if (!(global_db_flags_2 & DBFlags2::ALLOW_SALE))
 	  return 0;
 
@@ -4748,7 +4959,10 @@ wndproc_HorzListClass(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
             ScrollWindow(hwnd, GetWindowLong(hwnd, HORZLIST_WIDTHPLUSSPACE_INDEX) * (scrollpos - left_pic_index), 0, NULL, NULL);
 	    SetScrollPos(hwnd, SB_HORZ, left_pic_index, TRUE);
 	    UpdateWindow(hwnd);
+	    if (reset_keys_input)
+	      keys_input.clear();
 	  }
+	reset_keys_input = true;
 	return 0;
 
       case WM_KEYDOWN:
@@ -4763,6 +4977,28 @@ wndproc_HorzListClass(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
 	  }
 	return 0;
 
+      case WM_CHARTOITEM:
+	if ((HWND)lparam != global_listbox_hwnd)
+	  return 0;
+	else
+	  {
+	    int chr = LOWORD(wparam);
+	    int sel = HIWORD(wparam);
+	    keys_input.push_back(chr);
+	    reset_keys_input = false;
+	    int newsel = -1;
+	    for (unsigned int i = 0; i < global_strcsvids.size(); ++i)
+	      if (!collate_strs(keys_input.data(), global_strcsvids[i].first, keys_input.size()))
+		{
+		  newsel = i;
+		  break;
+		}
+	    if (newsel >= 0)
+	      return (prev_selected = newsel);
+	    else
+	      return (prev_selected = sel);
+	  }
+
       case WM_CHAR:
 	SendMessage(global_listbox_hwnd, WM_CHAR, wparam, lparam);
 	currsel = SendMessage(global_listbox_hwnd, LB_GETCURSEL, 0, 0);
@@ -4775,6 +5011,7 @@ wndproc_HorzListClass(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
 	switch (LOWORD(wparam))
 	  {
 	    case 1:
+	      keys_input.clear();
 	      int amt;
 	      amt = count_card_amount_outside_edited_deck(curr_csvid);
 
@@ -4794,7 +5031,8 @@ wndproc_HorzListClass(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
 
 	      load_text("Menus", "PRICE");
 	      sprintf(buf, text_lines[0], *Gold);
-	      strncpy(global_deckname, buf, 12);
+	      buf[12] = '\0';
+	      strcpy(global_deckname, buf);
 
 	      InvalidateRect(global_title_hwnd, NULL, TRUE);
 	      TENTATIVE_remove_selected_from_horzlist(global_listbox_hwnd, global_horzlist_hwnd);
@@ -4803,6 +5041,7 @@ wndproc_HorzListClass(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
 
 	    case 2:
 	    case 3:
+	      keys_input.clear();
 	      bool move_into;
 	      move_into = LOWORD(wparam) == 2;
 
@@ -4822,9 +5061,10 @@ wndproc_HorzListClass(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
 	  }
 
       case 0x8001:
+	// WM_USER to WM_USER+2 are a split up version of this that only reallocs once
 	last_pic_index = GetWindowLong(hwnd, HORZLIST_LASTPIC_INDEX);
 	horz_list_addr = reinterpret_cast<int*>(GetWindowLong(hwnd, HORZLIST_ADDR_INDEX));
-	horz_list_addr = reinterpret_cast<int*>(realloc(horz_list_addr, 4 * last_pic_index + 4));
+	horz_list_addr = reinterpret_cast<int*>(realloc(horz_list_addr, sizeof(int) * (last_pic_index + 1)));
 	if (!horz_list_addr)
 	  return 0;
 
@@ -4833,7 +5073,38 @@ wndproc_HorzListClass(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
 	SetWindowLong(hwnd, HORZLIST_ADDR_INDEX, reinterpret_cast<LONG>(horz_list_addr));
 	update_scroll_range();
 	InvalidateRect(hwnd, NULL, TRUE);
+	keys_input.clear();
 	return last_pic_index;
+
+      case WM_USER:
+	// allocate another lparam entries
+	last_pic_index = GetWindowLong(hwnd, HORZLIST_LASTPIC_INDEX);
+	last_pic_index += lparam;
+	horz_list_addr = reinterpret_cast<int*>(GetWindowLong(hwnd, HORZLIST_ADDR_INDEX));
+	horz_list_addr = reinterpret_cast<int*>(realloc(horz_list_addr, sizeof(int) * last_pic_index));
+	if (!horz_list_addr)
+	  return 0;
+
+	SetWindowLong(hwnd, HORZLIST_ADDR_INDEX, reinterpret_cast<LONG>(horz_list_addr));
+	return last_pic_index;
+
+      case WM_USER + 1:
+	// assign an entry at the end.  Must have been allocated with WM_USER.
+	last_pic_index = GetWindowLong(hwnd, HORZLIST_LASTPIC_INDEX);
+	horz_list_addr = reinterpret_cast<int*>(GetWindowLong(hwnd, HORZLIST_ADDR_INDEX));
+	if (!horz_list_addr)
+	  return 0;
+
+	horz_list_addr[last_pic_index++] = lparam;
+	SetWindowLong(hwnd, HORZLIST_LASTPIC_INDEX, last_pic_index);
+	SetWindowLong(hwnd, HORZLIST_ADDR_INDEX, reinterpret_cast<LONG>(horz_list_addr));
+	return 0;
+
+      case WM_USER + 2:
+	update_scroll_range();
+	InvalidateRect(hwnd, NULL, TRUE);
+	keys_input.clear();
+	return 0;
 
       case 0x8002:
 	last_pic_index = GetWindowLong(hwnd, HORZLIST_LASTPIC_INDEX);
@@ -4879,6 +5150,9 @@ wndproc_HorzListClass(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
 
       case 0x8003:
 	return GetWindowLong(hwnd, HORZLIST_CURRSEL_INDEX);
+
+      case WM_USER + 3:
+	return GetWindowLong(hwnd, HORZLIST_LEFTPIC_INDEX);
 
       case 0x8004:
 	last_pic_index = GetWindowLong(hwnd, HORZLIST_LASTPIC_INDEX);
@@ -4938,13 +5212,24 @@ wndproc_HorzListClass(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
 	InvalidateRect(hwnd, NULL, TRUE);
 	return 0;
 
-      case 0x8007:
+      case WM_USER + 4:	// set left_pic_index, i.e. the card on the far left
+      case 0x8007:	// set currsel, i.e. the card on the far right
 	last_pic_index = GetWindowLong(hwnd, HORZLIST_LASTPIC_INDEX);
-	currsel = wparam;
-	if (currsel >= last_pic_index)
+	if (last_pic_index <= 0)
 	  return -1;
 
 	pics_inline = GetWindowLong(hwnd, HORZLIST_PICSINLINE_INDEX);
+	currsel = wparam;
+
+	if (msg == WM_USER + 4)
+	  currsel += pics_inline - 1;
+
+	if (currsel >= last_pic_index)
+	  currsel = last_pic_index - 1;
+
+	if (currsel < 0)
+	  currsel = 0;
+
 	left_pic_index = GetWindowLong(hwnd, HORZLIST_LEFTPIC_INDEX);
 	SetWindowLong(hwnd, HORZLIST_CURRSEL_INDEX, currsel);
 
@@ -4952,7 +5237,6 @@ wndproc_HorzListClass(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
 	  SendMessage(hwnd, WM_HSCROLL, MAKELONG(SB_THUMBPOSITION, currsel), 0);
 	else if (currsel >= left_pic_index + pics_inline)
 	  SendMessage(hwnd, WM_HSCROLL, MAKELONG(SB_THUMBPOSITION, currsel - pics_inline + 1), 0);
-
 	return 0;
 
       case 0x8008:
@@ -4984,6 +5268,10 @@ wndproc_HorzListClass(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
 	      InvalidateRect(hwnd, &r, FALSE);
 	    }
 
+	return 0;
+
+      case WM_USER + 5:
+	keys_input.clear();
 	return 0;
 
       default:
@@ -5274,7 +5562,8 @@ wndproc_DeckSurfaceClass(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
 		  move_colors_fromto_global_deck(LOWORD(wparam) == RES_MENU_COLORINTODECK, global_dlg_result);
 		  count_packs();
 		  SendMessage(global_decksurface_hwnd, 0x8401, 0, 0);
-		  filter_cards_in_lists(global_listbox_hwnd, global_horzlist_hwnd);
+		  unsigned int old_idx = SendMessage(global_horzlist_hwnd, WM_USER + 3, 0, 0);
+		  filter_cards_in_lists(global_listbox_hwnd, global_horzlist_hwnd, old_idx);
 		}
 	      return 0;
 
@@ -5630,7 +5919,7 @@ wndproc_CardClass(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
 	GetClientRect(hwnd, &r);
 	gdi_flush(paintdc);
 
-	DrawSmallCard(global_hdc, &r, &cards_ptr[csvid.raw], 0, 1, -1, -1);
+	DrawSmallCard(global_hdc, &r, &cards_ptr[csvid.raw], 0, 1);
 	if (global_draw_manastripes_fn)
 	  global_draw_manastripes_fn(global_hdc, &r, -1, -1, csvid, global_smallcard_piclist_width);
 
@@ -5688,7 +5977,8 @@ wndproc_CardClass(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
 	load_text("Menus", "PRICE");
 	char buf[500];
 	sprintf(buf, text_lines[0], *Gold);
-	strncpy(global_deckname, buf, 12);	// That's peculiar.
+	buf[12] = '\0';
+	strcpy(global_deckname, buf);
 	InvalidateRect(global_title_hwnd, NULL, TRUE);
 
 	if (global_dlg_result >= amt)
@@ -6037,7 +6327,12 @@ load_deck(char* filename)
   if (!f.ok())
     return false;
 
-  memset(global_edited_deck, 0, sizeof global_edited_deck);
+  for (int i = 0; i < GLOBAL_EDITED_DECK_SIZE; ++i)
+    {
+      global_edited_deck[i].DeckEntry_csvid.raw = 0;
+      global_edited_deck[i].DeckEntry_Amount = 0;
+      global_edited_deck[i].DeckEntry_FullName = NULL;
+    }
 
   global_deck_num_cards = global_edited_deck_num_entries = 0;
   if (global_db_flags_1 & DBFlags1::GAUNTLET)
@@ -6097,7 +6392,8 @@ check_card_count(int idx)
     return global_check_card_count_fn(global_edited_deck, idx, global_deck_num_cards, global_edited_deck_num_entries);
 
   csvid_t csvid = global_edited_deck[idx].DeckEntry_csvid;
-  if (check_basic(csvid))
+  int allowed = bespoke_limit(csvid);
+  if (allowed >= MAX_CARDS_BASIC)
     return 0;
 
   int amt;
@@ -6110,6 +6406,14 @@ check_card_count(int idx)
     }
   else
     amt = global_edited_deck[idx].DeckEntry_Amount;
+
+  if (allowed != 4)
+    {
+      if (amt < allowed)
+	return 0;
+      else
+	return amt - allowed;
+    }
 
   int lim = Scards[5].worldmagic_city ? 0 : 1;
   if (global_deck_num_cards >= 59)
@@ -6206,7 +6510,8 @@ reset_decklist(int decknum, HWND* button_deck_num)
 
   SendMessage(global_decksurface_hwnd, 0x8401, 0, 0);
 
-  filter_cards_in_lists(global_listbox_hwnd, global_horzlist_hwnd);
+  unsigned int old_idx = SendMessage(global_horzlist_hwnd, WM_USER + 3, 0, 0);
+  filter_cards_in_lists(global_listbox_hwnd, global_horzlist_hwnd, old_idx);
 
   switch (global_current_deck)
     {
@@ -6230,6 +6535,11 @@ wndproc_MainClass(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
 
   switch (msg)
     {
+      case WM_CHARTOITEM:
+	if ((HWND)lparam == global_listbox_hwnd)
+	  return SendMessage(global_horzlist_hwnd, WM_CHARTOITEM, wparam, lparam);
+	return -1;
+
       case WM_CREATE:
 	pen_ltgrey = CreatePen(PS_SOLID, 0, PALETTEINDEX(193));	// 203, 203, 203
 	pen_medgrey = CreatePen(PS_SOLID, 0, PALETTEINDEX(22));	// 79, 78, 78
@@ -6247,7 +6557,8 @@ wndproc_MainClass(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
 	    load_text("Menus", "GOLDTITLE");
 	    char buf[160];
 	    sprintf(buf, text_lines[0], *Gold);
-	    strncpy(global_deckname, buf, 12);
+	    buf[12] = '\0';
+	    strcpy(global_deckname, buf);
 	  }
 	else if (global_db_flags_1 & DBFlags1::SEALED)
 	  strcpy(global_deckname, " ");
@@ -6332,8 +6643,9 @@ wndproc_MainClass(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
 					    global_hinstance, 0);
 
 	global_listbox_hwnd = CreateWindowEx(0, "LISTBOX", "",
-					     (WS_CHILDWINDOW | WS_CLIPSIBLINGS | WS_CLIPCHILDREN | WS_VSCROLL | WS_THICKFRAME
-					      | LBS_NOINTEGRALHEIGHT | LBS_HASSTRINGS | LBS_OWNERDRAWFIXED | LBS_SORT),
+					     (WS_CHILDWINDOW | WS_CLIPSIBLINGS | WS_CLIPCHILDREN | WS_VSCROLL
+					      | WS_THICKFRAME | LBS_NOINTEGRALHEIGHT | LBS_OWNERDRAWFIXED
+					      | LBS_NODATA | LBS_WANTKEYBOARDINPUT) & ~(LBS_SORT | LBS_HASSTRINGS),
 					     0, 0, 0, 0,
 					     hwnd,
 					     reinterpret_cast<HMENU>(4),
@@ -6487,8 +6799,9 @@ wndproc_MainClass(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
 
 	    if (!num_failed || show_dialog_extra_cards())
 	      {
-		if (check_empty_shandalar()
-		    && check_too_few_shandalar())
+		int size_adjustment = 0;
+		if (check_empty_shandalar(&size_adjustment)
+		    && check_too_few_shandalar(size_adjustment))
 		  DestroyWindow(global_main_hwnd);
 		else if (num_failed)
 		  reset_decklist(global_current_deck, button_deck_num);
@@ -6600,7 +6913,10 @@ wndproc_MainClass(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
         SetRect(&rect_stats, rect_decksurface.left, rect_decksurface.bottom, (rect_decksurface.right - rect_decksurface.left) / 3, rect_cardlistfilter.top - rect_decksurface.bottom - 3);
 
 	MOVEWINDOW_TL_WH(global_button_stats_hwnd, rect_stats);
+	InvalidateRect(global_button_stats_hwnd, NULL, FALSE);
+
         MoveWindow(button_exit, rect_stats.left + 2 * rect_stats.right, rect_stats.top, rect_stats.right, rect_stats.bottom, 0);
+	InvalidateRect(button_exit, NULL, FALSE);
 
         MoveWindow(search_hwnd,
 		   rect_title.left + ((rect_title.right - (600 * rect_title.right / 1000)) / 2),
@@ -6618,20 +6934,26 @@ wndproc_MainClass(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
 		       x, rect_stats.top,
 		       rect_stats.right/3, rect_stats.bottom,
 		       FALSE);
+	    InvalidateRect(button_deck_num[1], NULL, FALSE);
 	    MoveWindow(button_deck_num[2],
 		       x + rect_stats.right/3, rect_stats.top,
 		       rect_stats.right/3, rect_stats.bottom,
 		       FALSE);
+	    InvalidateRect(button_deck_num[2], NULL, FALSE);
 	    MoveWindow(button_deck_num[3],
 		       x + 2*rect_stats.right/3, rect_stats.top,
 		       rect_stats.right/3, rect_stats.bottom,
 		       FALSE);
+	    InvalidateRect(button_deck_num[3], NULL, FALSE);
 	  }
         else
-	  MoveWindow(button_deckinfo,
-		     rect_stats.left + rect_stats.right, rect_stats.top,
-		     rect_stats.right, rect_stats.bottom,
-		     FALSE);
+	  {
+	    MoveWindow(button_deckinfo,
+		       rect_stats.left + rect_stats.right, rect_stats.top,
+		       rect_stats.right, rect_stats.bottom,
+		       FALSE);
+	    InvalidateRect(button_deckinfo, NULL, FALSE);
+	  }
 
         SendMessage(global_horzlist_hwnd, 0x8008, 0, global_smallcard_piclist_width);
         SendMessage(cardlistfilter_hwnd, 0x8402,
@@ -7900,7 +8222,10 @@ wndproc_CardListFilterClass(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
 	global_filtermenu_rarity_enabled = true;
 	global_filtermenu_gold_enabled = true;
 
-	filter_cards_in_lists(global_listbox_hwnd, global_horzlist_hwnd);
+	{
+	  unsigned int old_idx = SendMessage(global_horzlist_hwnd, WM_USER + 3, 0, 0);
+	  filter_cards_in_lists(global_listbox_hwnd, global_horzlist_hwnd, old_idx);
+	}
 
 	create_filter_menus();
 	return 0;
@@ -8022,8 +8347,9 @@ wndproc_CardListFilterClass(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
 		if (global_cfg_effects)
 		  play_sound(toggled ? 4 : 5, 400, 0, 0);
 
+		unsigned int old_idx = SendMessage(global_horzlist_hwnd, WM_USER + 3, 0, 0);	// before 0x8007, which resets it
 		SendMessage(global_horzlist_hwnd, 0x8007, 0, 0);
-		filter_cards_in_lists(global_listbox_hwnd, global_horzlist_hwnd);
+		filter_cards_in_lists(global_listbox_hwnd, global_horzlist_hwnd, old_idx);
 		draw_filter_buttons(chdc, &r);
 		InvalidateRect(hwnd, NULL, FALSE);
 		return 0;
@@ -8220,8 +8546,9 @@ wndproc_CardListFilterClass(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
 	InvalidateRect(hwnd, NULL, FALSE);
 	if (refresh_filters)
 	  {
+	    unsigned int old_idx = SendMessage(global_horzlist_hwnd, WM_USER + 3, 0, 0);	// before 0x8007, which resets it
 	    SendMessage(global_horzlist_hwnd, 0x8007, 0, 0);
-	    filter_cards_in_lists(global_listbox_hwnd, global_horzlist_hwnd);
+	    filter_cards_in_lists(global_listbox_hwnd, global_horzlist_hwnd, old_idx);
 	  }
 	return 0;
 

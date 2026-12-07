@@ -1,6 +1,7 @@
 #ifndef __CARDARTLIB_H__
 #define __CARDARTLIB_H__
 
+
 #include <windows.h>
 #include <io.h>
 #include <gdiplus.h>
@@ -18,7 +19,6 @@ extern "C" {
 	struct card_data_t;
 	struct card_ptr_t;
 #endif
-
 	int LoadBigArt(int id, int version, LONG width, int height);
 	int LoadSmallArt(int id, int version, LONG width, int height);
 	void DestroyBigArt(int id, int version);
@@ -33,6 +33,7 @@ extern "C" {
 	int ReloadSmallArtIfWrongSize(int id, int version);
 	int DrawBigArt(HDC hdc, const RECT* rect, int id, int version);
 	int DrawSmallArt(HDC hdc, const RECT* rect, int id, int version);
+	int ArtIsPortrait(int id, int version);
 	void Cardartlib_initialize_for_shandalar(card_data_t* real_cards_data, card_ptr_t* real_cards_ptr);
 	int WINAPI DllMain(HINSTANCE hDllHandle, DWORD nReason, LPVOID reserved);
 #ifdef __cplusplus

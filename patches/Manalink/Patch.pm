@@ -10,7 +10,7 @@ use Scalar::Util qw/looks_like_number/;
 
 our $VERSION = 1.00;
 our @ISA = qw/Exporter/;
-our @EXPORT = qw/patch string_literal jmp_to call_to/;
+our @EXPORT = qw/patch string_literal jmp_to call_to no_op_fn/;
 
 my $last_filename = undef;
 my $last_raw = 0;
@@ -97,7 +97,8 @@ sub patch
 
   exists $offsets{$lc_filename} or croak qq/Unknown target file "$filename"/;
 
-  $seekpos >= $offsets{$lc_filename} or croak sprintf qq/Seekpos $seekpos is less than $filename's base offset %x/, $offsets{$lc_filename};
+  $seekpos >= $offsets{$lc_filename}
+    or croak sprintf qq/Seekpos $seekpos is less than ${filename}'s base offset %x/, $offsets{$lc_filename};
   $seekpos -= $offsets{$lc_filename};
 
   seek $f, $seekpos, 0 or croak(sprintf "Couldn't seek to %x in $filename: %s", $seekpos, $?);
@@ -123,7 +124,8 @@ sub patch
 	}
     }
 
-  print $f pack("C" . scalar @args, @args) or croak(sprintf "Couldn't write" . (" 0x%02x" x scalar @args) . " at %x in $filename: %s", @args, $seekpos, $?);
+  print $f pack("C" . scalar @args, @args)
+    or croak(sprintf "Couldn't write" . (" 0x%02x" x scalar @args) . " at %x in $filename: %s", @args, $seekpos, $?);
 }
 
 sub jmp_to_impl
@@ -183,6 +185,65 @@ sub jmp_to
 sub call_to
 {
   jmp_to_impl("e8", @_);
+}
+
+sub no_op_fn
+{
+  # no_op_fn [filename] location [returnvalue]
+  # replaces location in filename with a function that just returns returnvalue (or just returns if that's not given)
+
+  my @args;
+  my $filename = shift;
+
+  defined $filename or croak "needs at least one non-filename argument";
+
+  if ($filename =~ /^raw$/i)
+    {
+      push @args, $filename;
+      push @args, shift;	# actual filename
+    }
+  elsif (looks_like_number $filename)
+    {
+      unshift @_, $filename;
+    }
+  else
+    {
+      push @args, $filename;
+    }
+
+  scalar @_ >= 1 or croak "needs at least one non-filename argument";
+  scalar @_ <= 2 or croak "takes at most two non-filename arguments";
+
+  my $seekpos = shift;
+
+  push @args, $seekpos;
+
+  if (scalar @_ == 0)	# no return value
+    {
+      push @args,
+	0x55,		# push ebp
+	0x8b, 0xec,	# mov ebp, esp
+	0xc9,		# leave
+	0xc3;		# ret
+    }
+  else
+    {
+      my $rval = shift;
+      push @args,
+	0x55,		# push ebp
+	0x8b, 0xec,	# mov ebp, esp
+
+	0xb8,			# mov eax, rval
+	($rval & 0xFF),
+	(($rval >> 8) & 0xFF),
+	(($rval >> 16) & 0xFF),
+	(($rval >> 24) & 0xFF),
+
+	0xc9,		# leave
+	0xc3;		# ret
+    }
+
+  patch(@args);
 }
 
 1;

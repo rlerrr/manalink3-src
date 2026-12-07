@@ -5,6 +5,7 @@
 
 use strict;
 use warnings;
+use lib '.';
 use Manalink::Patch;
 
 ########################################################################
@@ -637,3 +638,91 @@ jmp_to(0x4d25d0 => 0x200ec38);
 #4d2d81:	8b ec			mov	ebp, esp
 #4d2d83:	81 ec e0 00 00 00	sub	esp, 0xe0
 jmp_to(0x4d2d80 => 0x200ec3d);
+
+##############
+# count_mana #
+##############
+#472400:	55			push	ebp
+#472401:	8b ec			mov	ebp,esp
+#472403:	83 ec (0c)		sub	esp,0xc
+jmp_to(0x472400 => 0x20103e9);
+
+#############
+# load_text #
+#############
+#401f2c:	83 3d 74 85 72 00 00	cmp	dword [0x728574], 0x0
+jmp_to(0x401f2c => 0x2011942);
+
+#####################################
+# draw_fullcard_special_effect_card #
+#####################################
+#4d1bc0:	55			push	ebp
+#4d1bc1:	8b ec			mov	ebp,esp
+#4d1bc3:	81 ec f0 02 00 00	sub	esp,0x2f0
+jmp_to(0x4d1bc0 => 0x2011cd0);
+
+############################################
+# setup_upkeep_costs_and_setup_untap_costs #
+############################################
+#437670:	55			push   ebp
+#437671:	8b ec			mov    ebp, esp
+#437673:	83 ec 0c		sub    esp, 0xc
+no_op_fn(0x437670);
+
+###############
+# can_autotap #
+###############
+#42fda0:	55			push	ebp
+#42fda1:	8b ec			mov	ebp,esp
+#42fda3:	83 ec 0c		sub	esp,0c
+jmp_to(0x42fda0 => 0x2007884);
+
+#####################
+# gain_control_impl #
+#####################
+#4b6860:	55			push	ebp
+#4b6861:	8b ec			mov	ebp,esp
+#4b6863:	83 ec 18		sub	esp,0x18
+jmp_to(0x4b6860 => 0x2011dc5);
+
+########################
+# helper_for_startduel #
+########################
+# hooked, not replaced
+#478bb5:	e8 c6 a3 fb ff		call	0x432f80
+call_to(0x478bb5 => 0x2011dbb);
+#478e9a:	e8 e1 a0 fb ff		call	0x432f80
+call_to(0x478e9a => 0x2011dbb);
+
+#####################
+# put_card_on_stack #
+#####################
+#4338F0:	push	ebp
+#4338F1:	mov	ebp, esp
+#4338F3:	sub	esp, 34Ch
+jmp_to(0x4338F0 => 0x20121bc);
+
+######################
+# put_card_on_stack2 #
+######################
+#433850:	push	ebp
+#433851:	mov	ebp, esp
+#433853:	sub	esp, 4
+jmp_to(0x433850 => 0x20121c1);
+
+#######################
+# ai_choose_attackers #
+#######################
+#4B02C0:	push	ebp
+#4B02C1:	mov	ebp, esp
+#4B02C3:	sub	esp, 51Ch
+jmp_to(0x4B02C0 => 0x2012239);
+
+#######################
+# setup_ai_combat_data #
+#######################
+#4AF110:	push	ebp
+#4AF111:	mov	ebp, esp
+#4AF113:	sub	esp, 24h
+jmp_to(0x4AF110 => 0x201223e);
+

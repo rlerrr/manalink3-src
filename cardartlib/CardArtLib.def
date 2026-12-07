@@ -15,4 +15,5 @@ IsBigArtRightSize
 DrawSmallArt
 DrawBigArt
 DestroyBigArt
+ArtIsPortrait
 Cardartlib_initialize_for_shandalar

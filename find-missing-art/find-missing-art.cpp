@@ -6,7 +6,13 @@
 #include <map>
 #include <string>
 
-#include <boost/regex.hpp>
+#ifdef NO_BOOST
+#  include <regex>
+namespace Rgx = std;
+#else
+#  include <boost/regex.hpp>
+namespace Rgx = boost;
+#endif
 
 #include "utils.h"
 #include "File.h"
@@ -50,7 +56,7 @@ main(int, char**)
 {
   typedef std::map<int, Csvdata> CsvMap;
   CsvMap csv;
-  boost::cmatch match;
+  Rgx::cmatch match;
 
   bool okchar[256] = {0};
   for (int i = 'a'; i <= 'z'; ++i)
@@ -65,7 +71,7 @@ main(int, char**)
   okchar['-'] = true;
 
   File ml("Manalink.csv");
-  boost::regex rgx_id_fullname_coded_exp_cardtype("^([0-9]+);"
+  Rgx::regex rgx_id_fullname_coded_exp_cardtype("^([0-9]+);"
 						  "([^;]+);"
 						  "([01]);"
 						  "[^;]*;"
@@ -73,7 +79,7 @@ main(int, char**)
 						  "([^;]+);"
 						  "[^;]+;"
 						  "([^;]+);");
-  boost::regex rgx_quoted("^\"(.+)\"$");
+  Rgx::regex rgx_quoted("^\"(.+)\"$");
 
   char buf[1024];
   ml.readline(buf, 1024);	// ignore first line
@@ -84,12 +90,12 @@ main(int, char**)
       if (!buf[0] || !strncmp(buf, "#;", 2))
 	continue;
 
-      if (!boost::regex_search(buf, match, rgx_id_fullname_coded_exp_cardtype) || match.size() != 6)
+      if (!Rgx::regex_search(buf, match, rgx_id_fullname_coded_exp_cardtype) || match.size() != 6)
 	fatal("Manalink.csv: Could not parse line %d:\n%s", linenum, buf);
 
       int csvid = atoi(match[1].str().c_str());
       std::string full_name = match[2].str();
-      if (boost::regex_search(full_name, rgx_quoted))
+      if (Rgx::regex_search(full_name, rgx_quoted))
 	{
 	  full_name.erase(full_name.begin());	// erase leading "
 	  full_name.erase(full_name.end() - 1);	// erase trailing "
@@ -120,17 +126,17 @@ main(int, char**)
 
   File cl("../cardlist.txt");
 
-  boost::regex rgx_total("^[0-9]+ cards\\.$");
-  boost::regex rgx_id_name("\\.([0-9]+)\t(.+)");
+  Rgx::regex rgx_total("^[0-9]+ cards\\.$");
+  Rgx::regex rgx_id_name("\\.([0-9]+)\t(.+)");
 
   linenum = 0;
   while (cl.readline(buf, 1024))
     {
       ++linenum;
-      if (!buf[0] || boost::regex_search(buf, match, rgx_total))
+      if (!buf[0] || Rgx::regex_search(buf, match, rgx_total))
 	continue;
 
-      if (!boost::regex_search(buf, match, rgx_id_name) || match.size() != 3)
+      if (!Rgx::regex_search(buf, match, rgx_id_name) || match.size() != 3)
 	fatal("../cardlist.txt: Could not parse line %d:\n%s", linenum, buf);
 
       int csvid = atoi(match[1].str().c_str());

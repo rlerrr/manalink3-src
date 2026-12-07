@@ -133,7 +133,7 @@ get_displayed_card_instance(int player, int card)
 	}
 }
 
-card_ptr_t*
+const card_ptr_t*
 get_card_ptr(int csvid)
 {
   if (parent == PARENT_MANALINK)
@@ -652,6 +652,12 @@ make_frame(PicHandleNames frame)
 	  case MAKE_FRAMESET(MAGIC2015_PLANESWALKER_DFC_FRONT, MAGIC2015_PLANESWALKER_DFC_FRONT_NYX, 1);	break;
 	  case MAKE_FRAMESET(MAGIC2015_PLANESWALKER_DFC_BACK, MAGIC2015_PLANESWALKER_DFC_BACK, 0);			break;
 	  case MAKE_FRAMESET(MAGIC2015_PLANESWALKER_DFC_BACK, MAGIC2015_PLANESWALKER_DFC_BACK_NYX, 1);		break;
+	  case MAKE_FRAMESET(FULL_ART, FULL_ART, 0);		break;
+	  case MAKE_FRAMESET(FULL_ART, FULL_ART_NYX, 1);		break;
+	  case MAKE_FRAMESET(FULL_ART_BAR, FULL_ART_BAR, 0);		break;
+	  case MAKE_FRAMESET(FULL_ART_BAR, FULL_ART_BAR_NYX, 1);		break;
+	  case MAKE_FRAMESET(IXALANDS, IXALANDS, 0);		break;
+	  case MAKE_FRAMESET(IXALANDS, IXALANDS_NYX, 1);		break;
 
 #undef CFG
 #undef MAKE_FRAME_FROM_OVERLAY_MAYBE_NYX
@@ -688,9 +694,9 @@ count_colors_to_hybrid_pic_handle_name(CountColors cc, PicHandleNames base, PicH
 static int
 is_token_by_instance(card_instance_t* instance)
 {
-  return ((instance->token_status & STATUS_TOKEN)
+  return ((instance->status & STATUS_TOKEN)
 		  && (parent != PARENT_MANALINK
-			  || (!(instance->targets[14].card != -1 && (instance->targets[14].card & SF_UNEARTH)))));
+			  || (!(instance->ext->special_flags & SF_UNEARTH))));
 }
 
 static int
@@ -713,6 +719,15 @@ get_special_type_cfgnum_by_type(int type)
 static int
 get_special_type_cfgnum_by_cp(const card_ptr_t* cp)
 {
+  // Three special cases for Mystery Booster "token card"s - these always use the token frame, even in graveyards etc
+  switch (cp->id)
+	{
+	  case CARD_ID_GUNK:
+	  case CARD_ID_REASSEMBLING_SKELETON_TOKEN:
+	  case CARD_ID_TIME_WALK_TOKEN:
+		return CFG_TOKEN;
+	}
+
   int cf;
   if ((cf = get_special_type_cfgnum_by_type(cp->types[0])) != -1)
 	return cf;
@@ -753,7 +768,7 @@ typedef enum
 static dfc_t
 is_dfc(const Rarities* r)
 {
-  if (r->dfc_symbol > DFC_SYMBOL_MAX)
+  if (!r || r->dfc_symbol > DFC_SYMBOL_MAX)
 	return DFC_NO;
   if (r->dfc_symbol & 1)
 	return DFC_BACK;
@@ -761,7 +776,7 @@ is_dfc(const Rarities* r)
 }
 
 PicHandleNames
-select_frame(const card_ptr_t* cp, const Rarities* r, int player, int card)
+select_frame(const card_ptr_t* cp, const Rarities* r, int player, int card, int pic_version, expansion_t force_exp)
 {
   int typ;
   int clr;
@@ -809,16 +824,13 @@ select_frame(const card_ptr_t* cp, const Rarities* r, int player, int card)
 		{
 		  if (parent == PARENT_MANALINK)
 			{
-			  if (instance->targets[17].player != -1)
+			  if (instance->ext->special_flags2 & SF2_ENCHANTED_EVENING)
 				{
-				  if (instance->targets[17].player & SF2_ENCHANTED_EVENING)
-					{
-					  typ |= TYPE_ENCHANTMENT;
-					  ench_evening = 1;
-					}
-				  if (instance->targets[17].player & SF2_MYCOSYNTH_LATTICE)
-					typ |= TYPE_ARTIFACT;
+				  typ |= TYPE_ENCHANTMENT;
+				  ench_evening = 1;
 				}
+			  if (instance->ext->special_flags2 & SF2_MYCOSYNTH_LATTICE)
+				typ |= TYPE_ARTIFACT;
 			}
 		  else if (parent == PARENT_SHANDALAR)
 			{
@@ -933,15 +945,52 @@ select_frame(const card_ptr_t* cp, const Rarities* r, int player, int card)
 		  }
 	}
 
-  int special_type_cfgnum;
+  expansion_t exp;
+  rarity_t rar;
+  if (!r)
+	{
+	  exp = EXPANSION_FOURTH_EDITION;
+	  rar = COMMON;
+	}
+  else if (force_exp && r->rarity_in_expansion[force_exp])
+	{
+	  exp = force_exp;
+	  rar = r->rarity_in_expansion[force_exp];
+	}
+  else
+	{
+	  exp = r->default_expansion;
+	  rar = r->default_rarity;
+	}
+
+  int special_type_cfgnum = -1, hgt;
+
+  if( force_frameset < 0 )
+	{
+	  special_type_cfgnum = get_special_type_cfgnum_by_cp(cp);
+	  if( parent == PARENT_MANALINK && instance ){	// Adding subtype vehicle should use the vehicle frame
+#define EXT_MAX_SUBTYPES 12
+		  int i = 0;
+		  while(i < EXT_MAX_SUBTYPES)
+			{
+			  if( instance->ext->subtype[i] == SUBTYPE_VEHICLE )
+				{
+				  special_type_cfgnum = CFG_VEHICLE;
+				  break;
+				}
+			  i++;
+			}
+#undef EXT_MAX_SUBTYPES
+		}
+	}
 
   if (force_frameset >= 0)
 	cfg = &configs[force_frameset];
-  else if ((special_type_cfgnum = get_special_type_cfgnum_by_cp(cp)) >= 0)
+  else if ( special_type_cfgnum >= 0 )
 	{
 	  cfg = &configs[special_type_cfgnum];
-	  /* Most of these types will always be tokens, which is why they're checked for first; but Planeswalkers and
-	   * Vehicles won't be, so using the Token frame for non-card ones is meaningful. */
+	  /* Few of these types will ever be tokens, which is why they're checked for first; but Planeswalkers and
+	   * Vehicles may be, so using the Token frame for non-card ones is meaningful. */
 	  if (special_type_cfgnum == CFG_VEHICLE)
 		{
 		  if (instance && is_token_by_instance(instance))
@@ -951,8 +1000,8 @@ select_frame(const card_ptr_t* cp, const Rarities* r, int player, int card)
 		{
 		  if (instance && is_token_by_instance(instance))
 			cfg = &configs[CFG_TOKEN];
-		  else if (r->default_expansion >= EXPANSION_MAGIC_2015
-				   || r->default_expansion == EXPANSION_PROMO)
+		  else if (exp >= EXPANSION_MAGIC_2015
+				   || exp == EXPANSION_PROMO)
 			switch (is_dfc(r))
 			  {
 				case DFC_FRONT:	cfg = &configs[CFG_MAGIC2015_PLANESWALKER_DFC_FRONT];	break;
@@ -970,13 +1019,20 @@ select_frame(const card_ptr_t* cp, const Rarities* r, int player, int card)
 	}
   else if (instance ? is_token_by_instance(instance) : BYTE0(cp->card_type) == CP_TYPE_TOKEN)
 	cfg = &configs[CFG_TOKEN];
-  else if ((r->flags & RARITYFLAG_TIMESHIFT)
-		   && r->default_expansion == EXPANSION_PLANAR_CHAOS)
-	cfg = &configs[CFG_TIMESHIFT];
-  else if ((r->flags & RARITYFLAG_TIMESHIFT)
-		   && r->default_expansion == EXPANSION_FUTURE_SIGHT)
+  else if (r && (r->flags & RARITYFLAG_TIMESHIFT)
+		   && exp == EXPANSION_FUTURE_SIGHT)
 	cfg = &configs[CFG_FUTURESHIFT];
-  else if (r->default_expansion == EXPANSION_PROMO)
+  else if (cfg->frames_allow_full_art && (hgt = ArtIsPortrait(cp->id, pic_version)) >= 301)
+	{
+	  if (hgt > 389)
+		cfg = &configs[CFG_FULL_ART_BAR];
+	  else
+		cfg = &configs[CFG_FULL_ART];
+	}
+  else if (r && (r->flags & RARITYFLAG_TIMESHIFT)
+		   && exp == EXPANSION_PLANAR_CHAOS)
+	cfg = &configs[CFG_TIMESHIFT];
+  else if (exp == EXPANSION_PROMO)
 	{
 	  switch (cp->id)
 		{
@@ -998,7 +1054,7 @@ select_frame(const card_ptr_t* cp, const Rarities* r, int player, int card)
 			break;
 
 		  default:	// Newer Happy Holidays cards
-			if (r->default_rarity == RARE || r->default_rarity == MYTHIC)
+			if (rar == RARE || rar == MYTHIC)
 			  switch (is_dfc(r))
 				{
 				  case DFC_FRONT:	cfg = &configs[CFG_MAGIC2015_HOLO_DFC_FRONT];	break;
@@ -1015,26 +1071,35 @@ select_frame(const card_ptr_t* cp, const Rarities* r, int player, int card)
 			break;
 		}
 	}
-  else if (r->default_expansion < EXPANSION_EIGHTH_EDITION
-		   || r->default_expansion == EXPANSION_MASTERS_EDITION
-		   || r->default_expansion == EXPANSION_MASTERS_EDITION_II
-		   || r->default_expansion == EXPANSION_MASTERS_EDITION_III
-		   || r->default_expansion == EXPANSION_MASTERS_EDITION_IV
-		   || (r->default_expansion == EXPANSION_TIME_SPIRAL && r->default_rarity == SPECIAL))
+  else if (exp < EXPANSION_EIGHTH_EDITION
+		   || exp == EXPANSION_MASTERS_EDITION
+		   || exp == EXPANSION_MASTERS_EDITION_II
+		   || exp == EXPANSION_MASTERS_EDITION_III
+		   || exp == EXPANSION_MASTERS_EDITION_IV
+		   || (exp == EXPANSION_TIME_SPIRAL && rar == SPECIAL))
 	cfg = &configs[CFG_CLASSIC];
-  else if (r->default_expansion < EXPANSION_MAGIC_2015)
+  else if (exp < EXPANSION_MAGIC_2015)
 	switch (is_dfc(r))
 	  {
 		case DFC_FRONT:	cfg = &configs[CFG_MODERN_DFC_FRONT];	break;
 		case DFC_BACK:	cfg = &configs[CFG_MODERN_DFC_BACK];	break;
 		case DFC_NO:	cfg = &configs[CFG_MODERN];				break;
 	  }
-  else if (r->default_rarity == RARE || r->default_rarity == MYTHIC)
+  else if (rar == RARE || rar == MYTHIC)
 	switch (is_dfc(r))
 	  {
-		case DFC_FRONT:	cfg = &configs[CFG_MAGIC2015_HOLO_DFC_FRONT];	break;
-		case DFC_BACK:	cfg = &configs[CFG_MAGIC2015_HOLO_DFC_BACK];	break;
-		case DFC_NO:	cfg = &configs[CFG_MAGIC2015_HOLO];				break;
+		case DFC_FRONT:
+		  cfg = &configs[CFG_MAGIC2015_HOLO_DFC_FRONT];
+		  break;
+		case DFC_BACK:
+		  if (r->dfc_symbol == DFC_SYMBOL_LAND)
+			cfg = &configs[CFG_IXALANDS];
+		  else
+			cfg = &configs[CFG_MAGIC2015_HOLO_DFC_BACK];
+		  break;
+		case DFC_NO:
+		  cfg = &configs[CFG_MAGIC2015_HOLO];
+		  break;
 	  }
   else
 	switch (is_dfc(r))
@@ -1061,7 +1126,7 @@ select_frame(const card_ptr_t* cp, const Rarities* r, int player, int card)
   int nyx;
   if (force_nyx >= 0)
 	nyx = force_nyx;
-  else if (cfg == &configs[CFG_PLANESWALKER])
+  else if (special_type_cfgnum == CFG_PLANESWALKER)
 	// This fails if the card has become part-enchantment by means other than Enchanted Evening.  The only way to do so that I'm aware of is for something
 	// like Memnarch to change it to an artifact, and then a different player to Copy Artifact it.
 	nyx = ench_evening;	// typ & TYPE_ENCHANTMENT will always be true for planeswalkers anyway
@@ -1072,7 +1137,7 @@ select_frame(const card_ptr_t* cp, const Rarities* r, int player, int card)
   else
 	{
 #ifndef USE_TYPES_FOR_NYX
-	  nyx = r->flags & RARITYFLAG_NYX;
+	  nyx = r && (r->flags & RARITYFLAG_NYX);
 #else
 	  // Since the base cards are the pure-enchantment versions, this isn't currently workable for the gods or bestow creatures (which leaves only the artifacts)
 	  int enchantment = 0, nonenchantment = 0;
@@ -1107,7 +1172,8 @@ select_frame(const card_ptr_t* cp, const Rarities* r, int player, int card)
 	}
 
   // An ugly hack to make sure Theros enchantment-creatures show their power/toughness, even though the base cards are non-creature versions
-  if ((r->flags & RARITYFLAG_NYX)
+  if (r
+	  && (r->flags & RARITYFLAG_NYX)
 	  && cp->toughness <= 0
 	  && (parent == PARENT_MANALINK || parent == PARENT_SHANDALAR)
 	  && (!instance || !(instance->state & (STATE_OUBLIETTED | STATE_IN_PLAY | STATE_JUST_CAST | STATE_INVISIBLE)))
@@ -1120,6 +1186,15 @@ select_frame(const card_ptr_t* cp, const Rarities* r, int player, int card)
 	  const card_ptr_t* base_cp = get_card_ptr(cp->id + 1);
 	  hack_power = base_cp->power;
 	  hack_toughness = base_cp->toughness;
+	}
+  else if (parent == PARENT_MANALINK && player != -1 && card != -1)
+	{
+	  instance = get_displayed_card_instance(player, card);
+	  int32_t iid = instance->internal_card_id;
+	  if (iid < 0)
+		iid = instance->backup_internal_card_id;
+	  hack_power = cards_data_exe[iid].power;
+	  hack_toughness = cards_data_exe[iid].toughness;
 	}
   else
 	{
@@ -1145,8 +1220,9 @@ select_frame(const card_ptr_t* cp, const Rarities* r, int player, int card)
 	  else
 		{
 		  mana_clr = cp->mana_source_colors;
+		  int i;
 		  if (parent == PARENT_SHANDALAR && ((mana_clr & COLOR_TEST_ANY_COLORED) != COLOR_TEST_ANY_COLORED))
-			for (int i = 0; i < 7; ++i)
+			for (i = 0; i < 7; ++i)
 			  switch (cp->types[i])
 				{
 				  case SUBTYPE_PLAINS:		mana_clr |= COLOR_TEST_WHITE;	break;
@@ -1173,7 +1249,7 @@ select_frame(const card_ptr_t* cp, const Rarities* r, int player, int card)
 			default:
 			  if (cfg->frames_percent_mixed_on_hybrid >= 0
 				  && !(cfg->frames_no_early_hybrid_land
-					   && (!r || r->default_expansion < EXPANSION_CLASSIC_SIXTH_EDITION)))
+					   && exp < EXPANSION_CLASSIC_SIXTH_EDITION))
 				frame = count_colors_to_hybrid_pic_handle_name(mana_clr, FRAME_MODERN_ARTIFACT_LAND_GOLD_MIN, FRAME_MODERN_ARTIFACT_LAND_GOLD);
 			  else
 				frame = FRAME_MODERN_ARTIFACT_LAND_GOLD;
@@ -1191,7 +1267,7 @@ select_frame(const card_ptr_t* cp, const Rarities* r, int player, int card)
 			default:
 			  if (cfg->frames_percent_mixed_on_hybrid >= 0
 				  && !(cfg->frames_no_early_hybrid_land
-					   && (!r || r->default_expansion < EXPANSION_CLASSIC_SIXTH_EDITION)))
+					   && exp < EXPANSION_CLASSIC_SIXTH_EDITION))
 				frame = count_colors_to_hybrid_pic_handle_name(mana_clr, FRAME_MODERN_LAND_GOLD_MIN, FRAME_MODERN_LAND_GOLD);
 			  else
 				frame = FRAME_MODERN_LAND_GOLD;
@@ -1269,10 +1345,10 @@ select_frame(const card_ptr_t* cp, const Rarities* r, int player, int card)
 
 // Returns 0 for classic frame, 1 for modern, 2 for timeshift, 3 for futureshift, 4 for 2015, -1 for special.
 int
-get_frame_type(const card_ptr_t* cp)
+get_frame_type(const card_ptr_t* cp, int pic_version)
 {
   const Rarities* r = get_rarity(cp->id);
-  PicHandleNames framenum = select_frame(cp, r, -1, -1);
+  PicHandleNames framenum = select_frame(cp, r, -1, -1, pic_version, EXPANSION_0);
   if (framenum >= FRAME_MODERN_MIN && framenum < FRAME_MODERN_DFC_BACK_NYX_MAX)
 	return 1;
   if (framenum >= FRAME_CLASSIC_MIN && framenum < FRAME_CLASSIC_NYX_MAX)
@@ -1287,7 +1363,7 @@ get_frame_type(const card_ptr_t* cp)
 	return 4;
   if (framenum >= FRAME_TOKEN_MIN && framenum < FRAME_INTERNAL_NYX_MAX)
 	return -1;
-  if (framenum >= FRAME_MAGIC2015_MIN && framenum < FRAME_MAGIC2015_PLANESWALKER_DFC_BACK_NYX_MAX)
+  if (framenum >= FRAME_MAGIC2015_MIN && framenum < FRAME_IXALANDS_NYX_MAX)
 	return 4;
   return -1;
 }
@@ -1436,12 +1512,55 @@ draw_text_with_shadow_at_x(HDC hdc, RECT* rect, int x_pos, const TextWithShadow*
   ExtTextOut(hdc, x_pos, rect->top, ETO_CLIPPED, rect, str, len, NULL);
 }
 
+void
+draw_text_with_shadow_at_x_narrowed(HDC hdc, RECT* rect, int x_pos, const TextWithShadow* tws, COLORREF override_color, const char* str, int len, double ratio)
+{
+  if (len < 0)
+	len = strlen(str);
+
+  int* lpdx = NULL;
+  int dx[101] = {0};
+  if (len < 100 && ratio >= 0.0f)
+	{
+	  SIZE sz;
+	  sz.cx = rect->right - rect->left;
+	  sz.cy = rect->bottom - rect->top;
+	  if (GetTextExtentExPoint(hdc, str, len, rect->right - rect->left, NULL, dx, &sz))
+		{
+		  int i;
+		  for (i = len-1; i >= 0; --i)
+			{
+			  if (i > 0)
+				dx[i] -= dx[i - 1];
+			  dx[i] *= ratio;
+			  if (dx[i] < 0)
+				dx[i] = 0;
+			}
+		  lpdx = dx;
+		}
+	}
+
+  if (tws->shadow_visible)
+	{
+	  SetTextColor(hdc, tws->shadow_color.colorref);
+	  OffsetRect(rect, tws->shadow_offset.x, tws->shadow_offset.y);
+	  ExtTextOut(hdc, x_pos + tws->shadow_offset.x, rect->top, ETO_CLIPPED, rect, str, len, lpdx);
+	  OffsetRect(rect, -tws->shadow_offset.x, -tws->shadow_offset.y);
+	}
+
+  SetTextColor(hdc, override_color != (COLORREF)(-1) ? override_color : tws->color.colorref);
+  ExtTextOut(hdc, x_pos, rect->top, ETO_CLIPPED, rect, str, len, lpdx);
+}
+
 static int
 draw_smallcard_title_impl(HDC hdc, const RECT* dest_rect, const char* card_title, int color, int controlled_by_owner,
-						  PicHandleNames framenum, GpImageAttributes* alpha_xform)
+						  PicHandleNames framenum, GpImageAttributes* alpha_xform, int change_name_csvid)
 {
   if (!hdc || !dest_rect || !card_title)
 	return 0;
+
+  if (change_name_csvid >= 0)
+	card_title = get_card_ptr(change_name_csvid)->name;
 
   int savedc = SaveDC(hdc);
   GdiFlush();
@@ -1538,19 +1657,25 @@ draw_smallcard_title_impl(HDC hdc, const RECT* dest_rect, const char* card_title
   return RestoreDC(hdc, savedc);
 }
 
-// last three arguments valid only if controlled_by_owner & 0x8
+// arguments "card_ptr_t* cp, player, card" valid only if controlled_by_owner & 0x8
 int
 DrawSmallCardTitle(HDC hdc, const RECT* dest_rect, const char* card_title, int color, int controlled_by_owner,
-				   const card_ptr_t* cp, int player, int card)
+				   const card_ptr_t* cp, int player, int card, int version)
 {
   EnterCriticalSection(critical_section_for_drawing);
 #pragma message "This needs multiple injections so we can figure out which config to use."
   PicHandleNames framenum;
   GpImageAttributes* alpha_xform;
+  int change_name = -1;
   if (controlled_by_owner & 0x8)
 	{
 	  controlled_by_owner &= ~0x8;
-	  framenum = select_frame(cp, get_rarity(cp->id), player, card);
+	  framenum = select_frame(cp, get_rarity(cp->id), player, card, version, EXPANSION_0);
+
+#ifdef EXPORT_TO_DRAWCARDLIB_H
+	  if (parent == PARENT_SHANDALAR && player != -1 && card != -1)
+		change_name = get_displayed_card_instance(player, card)->aux->change_name_csvid_;
+#endif
 
 	  int colorless_option;
 	  if (framenum == CARDBACK)
@@ -1575,28 +1700,38 @@ DrawSmallCardTitle(HDC hdc, const RECT* dest_rect, const char* card_title, int c
 	  framenum = CARDBACK;
 	  alpha_xform = NULL;
   }
-  int rval = draw_smallcard_title_impl(hdc, dest_rect, card_title, color, controlled_by_owner, framenum, alpha_xform);
+  int rval = draw_smallcard_title_impl(hdc, dest_rect, card_title, color, controlled_by_owner, framenum, alpha_xform,
+									   change_name);
   LeaveCriticalSection(critical_section_for_drawing);
   return rval;
+}
+
+// precondition: inst != NULL
+int
+is_instance_a_creature(card_instance_t* inst)
+{
+  int32_t iid = inst->internal_card_id;
+  if (iid < 0)
+	iid = inst->backup_internal_card_id;
+  return cards_data_exe[iid].type & TYPE_CREATURE;
 }
 
 // precondition: hack_instance != NULL
 static int
 is_hack_instance_a_creature(void)
 {
-  int32_t iid = hack_instance->internal_card_id;
-  if (iid < 0)
-	iid = hack_instance->backup_internal_card_id;
-  return cards_data_exe[iid].type & TYPE_CREATURE;
+  return is_instance_a_creature(hack_instance);
 }
 
 int
-DrawSmallCard(HDC hdc, const RECT* card_rect, const card_ptr_t* cp, int version, int mode, int player, int card)
+DrawSmallCardEx(HDC hdc, const RECT* card_rect, const card_ptr_t* cp, int version, int mode,
+				int player, int card, expansion_t force_exp)
 {
   if (!hdc || !card_rect || !cp)
 	return 0;
 
-  // player and card are only valid if mode == 73
+  if (force_exp < EXPANSION_0 || force_exp > EXPANSION_LAST)
+	force_exp = EXPANSION_0;
 
   EnterCriticalSection(critical_section_for_drawing);
   int savedc = SaveDC(hdc);
@@ -1608,7 +1743,7 @@ DrawSmallCard(HDC hdc, const RECT* card_rect, const card_ptr_t* cp, int version,
   SetViewportOrgEx(hdc, card_rect->left, card_rect->top, NULL);
 
   const Rarities* r = get_rarity(cp->id);
-  PicHandleNames framenum = select_frame(cp, r, -1, -1);
+  PicHandleNames framenum = select_frame(cp, r, -1, -1, version, force_exp);
   int colorless_option;
   if (framenum == CARDBACK)
 	{
@@ -1618,13 +1753,20 @@ DrawSmallCard(HDC hdc, const RECT* card_rect, const card_ptr_t* cp, int version,
   else
 	colorless_option = cfg->frames_translucent_colorless;
 
+  IntersectClipRect(hdc, 0, 0, 800, 1120);
+
 #pragma message "suppress for nyx frames"
   GpImageAttributes* alpha_xform = NULL;
   PicHandleNames orig_framenum = framenum;
+  int use_orig_framenum_for_title_text = 0;
   if (BASE_FRAME(framenum) == FRAME_MODERN_SPELL_COLORLESS && colorless_option >= 0)
 	{
-	  draw_smallcard_art(hdc, card_rect, cp->id, version, 1, 0, 0);
+	  if (!(colorless_option & FRAMES_TRANSLUCENT_COLORLESS_NO_SMALLCARD_BACKGROUND_ART))
+		draw_smallcard_art(hdc, card_rect, cp->id, version, 1,
+						   colorless_option & FRAMES_TRANSLUCENT_COLORLESS_SMALLART_FULLSIZE, 0);
+
 	  framenum = FRAMEPART_FROM_BASE(CARDOV_MODERN_COLORLESS, cfg);
+	  use_orig_framenum_for_title_text = 1;
 	  alpha_xform = cfg->colorless_alpha_xform;
 	  colorless_option |= FRAMES_TRANSLUCENT_COLORLESS_ENABLED;
 	}
@@ -1642,9 +1784,35 @@ DrawSmallCard(HDC hdc, const RECT* card_rect, const card_ptr_t* cp, int version,
 	blt_dfc_symbol(hdc, &cfg->smallcard_dfc, r->dfc_symbol);
 
   if (cfg->smallcard_expansion_visible && r)
-	blt_expansion_symbol(hdc, &cfg->smallcard_expansion, r->default_expansion, r->default_rarity, 1);
+	{
+	  expansion_t exp;
+	  rarity_t rar;
+	  if (force_exp && r->rarity_in_expansion[force_exp])
+		{
+		  exp = force_exp;
+		  rar = r->rarity_in_expansion[force_exp];
+		}
+	  else
+		{
+		  exp = r->default_expansion;
+		  rar = r->default_rarity;
+		}
+	  blt_expansion_symbol(hdc, &cfg->smallcard_expansion, exp, rar, 1);
+	}
 
-  draw_smallcard_title_impl(hdc, card_rect, cp->name, 0, 1, orig_framenum, alpha_xform);
+  card_instance_t* instance;
+  if (player >= 0 && player <= 1 && card >= 0)
+	instance = get_displayed_card_instance(player, card);
+  else
+	instance = hack_instance;
+
+  int change_name = -1;
+#ifdef EXPORT_TO_DRAWCARDLIB_H
+  if (parent == PARENT_SHANDALAR && instance)
+	change_name = instance->aux->change_name_csvid_;
+#endif
+
+  draw_smallcard_title_impl(hdc, card_rect, cp->name, 0, 1, use_orig_framenum_for_title_text ? orig_framenum : framenum, alpha_xform, change_name);
 
   /************************************************************************
    * frame		art1st->artfirst	!artfirst							  *
@@ -1701,12 +1869,6 @@ DrawSmallCard(HDC hdc, const RECT* card_rect, const card_ptr_t* cp, int version,
 	  draw_rect_outline(hdc, &rect, cfg->smallcard_outline_color.colorref);
 	}
 
-  card_instance_t* instance;
-  if (mode == 73)
-	instance = get_displayed_card_instance(player, card);
-  else
-	instance = hack_instance;
-
   if (instance && (instance->state & STATE_IS_TRIGGERING) && cfg->smallcard_triggering_visible)
 	{
 	  RECT rect = { 0, 0, 800, 1120 };
@@ -1717,7 +1879,7 @@ DrawSmallCard(HDC hdc, const RECT* card_rect, const card_ptr_t* cp, int version,
 
   LeaveCriticalSection(critical_section_for_drawing);
 
-  if (mode == 73)	// Drawing an effect card, so manually draw the counters, too
+  if (mode == 73 && player >= 0 && card >= 0)	// Usually counters are drawn by caller, but mode 73 requests them
 	{
 	  // special counters
 	  if (instance->special_counters)
@@ -1733,6 +1895,12 @@ DrawSmallCard(HDC hdc, const RECT* card_rect, const card_ptr_t* cp, int version,
 	}
 
   return rval;
+}
+
+int
+DrawSmallCard(HDC hdc, const RECT* card_rect, const card_ptr_t* cp, int version, int mode)
+{
+  return DrawSmallCardEx(hdc, card_rect, cp, version, mode, -1, -1, EXPANSION_0);
 }
 
 void

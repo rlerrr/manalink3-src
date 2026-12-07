@@ -1,54 +1,12 @@
-#include <errno.h>
-#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "../defs.h"
-
-// Highest usable number in expansions.h is 8 less than this, because of the 8 format expansions
-#define EXPANSIONS	179
-#define MAXCARDS	30000
-
-int linenum = 0;
-const char* line = NULL;
+#include "utils.h"
 
 void fatal(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
 void fatalerr(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
-
-void
-fatal(const char* fmt, ...)
-{
-  char buf[8000];
-  va_list args;
-  va_start(args, fmt);
-  vsnprintf(buf, 8000, fmt, args);
-  va_end(args);
-
-  fprintf(stderr, "%s\n", buf);
-  fprintf(stderr, "At line %d%s\n", linenum, line ? ":" : "");
-  if (line)
-    fprintf(stderr, "%s\n", line);
-  exit(1);
-}
-
-void
-fatalerr(const char* fmt, ...)
-{
-  int e = errno;
-  char buf[8000];
-  va_list args;
-  va_start(args, fmt);
-  vsnprintf(buf, 8000, fmt, args);
-  va_end(args);
-
-  fprintf(stderr, "%s: %s\n", buf, strerror(e));
-  if (linenum >= 0)
-    fprintf(stderr, "At line %d%s\n", linenum, line ? ":" : "");
-  if (line)
-    fprintf(stderr, "%s\n", line);
-  exit(1);
-}
 
 const char no_accents[] = ("E_,f\".||^%S<E_Z_"
 			   "_''\"\".---_s>e_zY"
@@ -75,248 +33,11 @@ setup_rarities(void)
   rarities[(int)('S')] = 6;
 }
 
-void
-my_fseek(FILE* f, const char* filename, long offset, int whence)
-{
-  if (fseek(f, offset, whence))
-    fatalerr("Couldn't seek in %s", filename);
-}
-
-void
-my_fclose(FILE* f, const char* filename)
-{
-  if (fclose(f))
-    fatalerr("Couldn't close %s", filename);
-}
-
-void
-my_fgets(char* buf, int sz, FILE* f, const char* filename)
-{
-  ++linenum;
-  if (!fgets(buf, sz, f))
-    {
-      if (feof(f))
-	buf[0] = 0;
-      else
-	fatalerr("Couldn't read from %s", filename);
-    }
-}
-
-void
-fput_str(FILE* f, const char* filename, const char* str)
-{
-  if (fputs(str, f) == EOF)
-    fatalerr("Couldn't write to %s", filename);
-}
-
-void
-fput_data(FILE* f, const char* filename, void* buf, size_t size, size_t count)
-{
-  if (fwrite(buf, size, count, f) != count)
-    fatalerr("Couldn't write to %s", filename);
-}
-
-void
-fput_dword(FILE* f, const char* filename, int dword)
-{
-  fput_data(f, filename, &dword, 4, 1);
-}
-
-int
-grabnumber(const char** p)
-{
-  const char* q = *p;
-  int neg;
-  if (*q == '-')
-    {
-      neg = -1;
-      ++q;
-    }
-  else
-    neg = 1;
-
-  int tot = 0;
-  while (*q >= '0' && *q <= '9')
-    tot = (10 * tot) + (*q++ - '0');
-
-  if (*q == ';')
-    ++q;
-  else if (*q != '\n')
-    fatal("Expected number, got \"%s\"", *p);
-
-  *p = q;
-  return neg * tot;
-}
-
-int
-grabhexnumber(const char** p)
-{
-  const char* q = *p;
-  if (*q == ';')
-    {
-      *p = q + 1;
-      return 0;
-    }
-
-  if (*q == '-' && q[1] == '1')
-    {
-      if (q[2] == ';')
-	q += 3;
-      else if (q[2] == '\n')
-	q += 2;
-      else
-	fatal("Expected hex number, got \"%s\"", *p);
-
-      *p = q;
-      return -1;
-    }
-
-  if (*q == '0')
-    {
-      if (q[1] == ';')
-	{
-	  q += 2;
-	  *p = q;
-	  return 0;
-	}
-      else if (q[1] == '\n')
-	{
-	  q += 1;
-	  *p = q;
-	  return 0;
-	}
-    }
-
-  int tot = 0;
-  while (1)
-    {
-      char c = *q;
-      if (c >= '0' && c <= '9')
-	c -= '0';
-      else if (c >= 'A' && c <= 'F')
-	c -= 'A' - 10;
-      else if (c >= 'a' && c <= 'f')
-	c -= 'a' - 10;
-      else if (c == 'h')
-	{
-	  if (q[1] == ';')
-	    q += 2;
-	  else if (q[1] == '\n')
-	    q += 1;
-	  else
-	    fatal("Expected hex number, got \"%s\"", *p);
-
-	  break;
-	}
-      else
-	fatal("Expected hex number, got \"%s\"", *p);
-
-      tot = (16 * tot) + c;
-      ++q;
-    }
-
-  *p = q;
-  return tot;
-}
-
-int
-grabtriads(const char** p, int num, const char* name)
-{
-  int i, tot = 0;
-  for (i = 1; i <= num; ++i)
-    {
-      int triad = grabnumber(p);
-      if (triad < 0 || triad > 7)
-	fatal("Expected 0..7 for %s#%d, got %d", name, i, triad);
-      tot = (tot << 3) | triad;
-    }
-  return tot;
-}
-
-int
-grabtaystes(const char** p, int num, const char* name)
-{
-  int i, tot = 0;
-  for (i = 1; i <= num; ++i)
-    {
-      int tayste = grabnumber(p);
-      if (tayste < 0 || tayste > 3)
-	fatal("Expected 0..3 for %s#%d, got %d", name, i, tayste);
-      tot = (tot | tayste) << 2;	// Can't possibly be right, but that's the assembly version does
-    }
-  return tot;
-}
-
-const char*
-grabstring(const char** p, char* r)
-{
-  const char* q = *p;
-  if (*q == '"')
-    {
-      ++q;
-      while (1)
-	switch (*r++ = *q++)
-	  {
-	    case '"':
-	      if (*q == '"')
-		++q;
-	      else if (*q == ';')
-		{
-		  ++q;
-		  --r;
-		  goto epilogue;
-		}
-	      else if (*q == '\n')
-		goto epilogue;
-	      break;
-
-	    case '\\':
-	      if (*q == '\\' || *q == 'n')
-		{
-		  ++q;
-		  r[-1] = '\n';	// Within quotes, both \\ and \n become newlines
-		}
-	      break;
-
-	    case 0:
-	      fatal("Expected quoted string, got \"%s\"", *p);
-	  }
-    }
-  else
-    {
-      while (1)
-	switch (*r++ = *q++)
-	  {
-	    case ';':
-	    case '\n':
-	      --r;
-	      goto epilogue;
-	    case 0:
-	      goto epilogue;
-
-	    case '\\':
-	      if (*q == 'n')
-		{
-		  ++q;
-		  r[-1] = '\n';	// Outside quotes, just \n does
-		}
-	      break;
-	  }
-    }
-
- epilogue:
-  *p = q;
-  *r = 0;
-  return r;
-}
-
 char* txt;
 void
 setup_txt(void)
 {
-  txt = (char*)malloc(16 * 1024 * 1024);
-  if (!txt)
-    fatal("Couldn't allocate text buffer");
+  txt = my_malloc(16 * 1024 * 1024, "text buffer");
   txt[0] = 0;
 }
 
@@ -357,28 +78,30 @@ main(int argc, char** argv)
   char linebuf[8192];
   linebuf[0] = 0;
   line = linebuf;
-  FILE* mlcsv = fopen("Manalink.csv", "rb");
-  if (!mlcsv)
-    fatalerr("Couldn't open Manalink.csv");
+
 #define MLCSV mlcsv, "Manalink.csv"
+  FILE* mlcsv;
+  my_fopen(&MLCSV, "rb");
+  linenum = 0;
+
   my_fgets(linebuf, 8192, MLCSV);	// skip the columns line
 
-  FILE* cardid = fopen("card_id.h", "wb");
-  if (!cardid)
-    fatalerr("Couldn't open card_id.h");
 #define CARDID cardid, "card_id.h"
+  FILE* cardid;
+  my_fopen(&CARDID, "wb");
+
   fput_str(CARDID, "#ifndef CARD_ID_H" CR "#define CARD_ID_H" CR CR "typedef enum" CR "{" CR);
 
-  FILE* dbinfo = fopen("DBinfo.dat", "wb");
-  if (!dbinfo)
-    fatalerr("Couldn't open DBinfo.dat");
 #define DBINFO dbinfo, "DBinfo.dat"
+  FILE* dbinfo;
+  my_fopen(&DBINFO, "wb");
+
   fput_dword(DBINFO, 0);
 
-  FILE* raritydat = fopen("Rarity.dat", "wb");
-  if (!raritydat)
-    fatalerr("Couldn't open Rarity.dat");
 #define RARITYDAT raritydat, "Rarity.dat"
+  FILE* raritydat;
+  my_fopen(&RARITYDAT, "wb");
+
   fput_dword(RARITYDAT, 0);
   fput_dword(RARITYDAT, EXPANSIONS);
 
@@ -518,6 +241,8 @@ main(int argc, char** argv)
 	dbline[8 + i] = grabnumber(p);	// DBA1..DBA8
       fput_data(DBINFO, dbline, 1, 16);
 
+      cp->flags = grabhexnumber(p);
+
       int bits = 0;
       int offset = 0;
 
@@ -558,6 +283,10 @@ main(int argc, char** argv)
       ++csvid;
     }
 
+  my_fclose(MLCSV);
+  linenum = -1;
+  line = NULL;
+
   int lenn = csvid;
 
   my_fseek(DBINFO, 0, SEEK_SET);
@@ -588,10 +317,9 @@ main(int argc, char** argv)
       csvid += 8;
     }
 
-  FILE* cardsdat = fopen("Cards.dat", "wb");
-  if (!cardsdat)
-    fatalerr("Couldn't open Cards.dat");
 #define CARDSDAT cardsdat, "Cards.dat"
+  FILE* cardsdat;
+  my_fopen(&CARDSDAT, "wb");
 
   fput_dword(CARDSDAT, lenn);
   fput_dword(CARDSDAT, curr_txt);
@@ -608,6 +336,6 @@ main(int argc, char** argv)
   my_fseek(CARDID, -3, SEEK_CUR);
   fput_str(CARDID, CR "} card_id_t;" CR CR "#endif" CR);
   my_fclose(CARDID);
-  
+
   return 0;
 }

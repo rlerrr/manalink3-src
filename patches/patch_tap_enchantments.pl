@@ -6,6 +6,7 @@
 
 use strict;
 use warnings;
+use lib '.';
 use Manalink::Patch;
 
 # (I need to come up with a shorter name for this function)
